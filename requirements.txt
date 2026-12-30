@@ -1,0 +1,7 @@
+# Keep the Windows 10 (1809+) compatible Qt series.
+PyQt6>=6.6.0,<6.13
+PyQt6-Qt6>=6.6.0,<6.13
+Pillow>=10.0.0
+numpy>=1.26,<3
+moderngl>=5.11,<6
+glcontext>=3,<4
