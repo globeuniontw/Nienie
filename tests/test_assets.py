@@ -15,6 +15,28 @@ EXPECTED_SPECIALS = ("wave", "happy", "plushie")
 
 
 class TestAssets(unittest.TestCase):
+    def test_every_keyframe_is_used_and_baked(self) -> None:
+        from tools.nienie3d.actions import pose
+        from tools.nienie3d.clips import CLIPS, STATE_FRAMES
+
+        expected = set()
+        seen = set()
+        for action, (duration, count, _) in CLIPS.items():
+            for i in range(count):
+                p = pose(action, duration * i / count)
+                seen.add(STATE_FRAMES[p.sprite_state][p.frame_idx])
+                expected.add(f"{action}/{i:03d}.webp")
+        self.assertEqual(seen, {path for paths in STATE_FRAMES.values() for path in paths})
+        for skin in ("pajama", "jk"):
+            base = SPRITES if skin == "pajama" else SPRITES / skin
+            for rel in seen:
+                with Image.open(base / rel) as im:
+                    self.assertEqual((im.mode, im.size), ("RGBA", (256, 256)))
+                with Image.open(SPRITES / "hd" / base.relative_to(SPRITES) / rel) as im:
+                    self.assertEqual((im.mode, im.size), ("RGBA", (448, 448)))
+            with ZipFile(ROOT / "assets" / "motion" / f"{skin}.zip") as archive:
+                self.assertEqual(set(archive.namelist()), expected)
+
     def test_both_skins_sprites_valid(self) -> None:
         for skin in ("pajama", "jk"):
             base = SPRITES if skin == "pajama" else (SPRITES / skin)

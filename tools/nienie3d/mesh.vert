@@ -22,8 +22,11 @@ void main() {
     float tex_u = mix(uv.x, 1.0 - uv.x, step(0.5, extra.z));
     v_uv = vec2(tex_u, uv.y);
 
-    // Sample smoothly interpolated relief height [0..1] between current & next frame
-    float d = mix(texture(depthMap, v_uv).r, texture(depthMapNext, v_uv).r, frameBlend);
+    // Sample smoothly interpolated relief height (r) & interior thickness (g) between current & next frame
+    vec2 dt0 = texture(depthMap, v_uv).rg;
+    vec2 dt1 = texture(depthMapNext, v_uv).rg;
+    float d = mix(dt0.r, dt1.r, frameBlend);
+    float thick = mix(dt0.g, dt1.g, frameBlend);
     v_depth = d;
 
     // Centered quad coordinates: x in [-1, 1], y in [-1, 1] (+y up, bottom anchored at y=-1)
@@ -48,21 +51,28 @@ void main() {
     x = rel.x * ca - rel.y * sa;
     y = rel.x * sa + rel.y * ca - 0.78;
 
-    // Ultra-subtle secondary micro-motion strictly outside the face region (100% left/right symmetric)
-    float side_w = smoothstep(0.56, 0.92, abs(x)) * smoothstep(0.35, -0.55, y);
-    float ear_w = smoothstep(0.65, 0.94, y) * smoothstep(0.18, 0.55, abs(x));
-    float ear_side = smoothstep(-0.18, 0.18, x) * 2.0 - 1.0;
+    // Hair tips lag behind the head. Keep the roots and eyes fixed.
+    vec2 rest = vec2(v_uv.x - 0.5, 0.5 - v_uv.y) * 2.0;
+    float side_w = smoothstep(0.30, 0.58, abs(rest.x))
+                 * (1.0 - smoothstep(-0.48, 0.44, rest.y))
+                 * smoothstep(-0.65, -0.43, rest.y);
+    float ear_w = smoothstep(0.54, 0.87, rest.y) * smoothstep(0.18, 0.48, abs(rest.x));
+    x += clamp(deform2.w, -0.075, 0.075) * side_w;
+    x += deform3.x * 0.026 * ear_w;
+    y += deform3.x * 0.043 * ear_w * sign(rest.x);
 
-    x += clamp(deform2.w * 0.22, -0.012, 0.012) * side_w;
-    y += clamp(deform3.x * 0.016, -0.008, 0.008) * ear_w * ear_side;
+    // Tail flick around the attachment point, clear of the feet.
+    float tail_w = smoothstep(0.18, 0.45, rest.x)
+                 * smoothstep(-0.89, -0.71, rest.y)
+                 * (1.0 - smoothstep(-0.58, -0.38, rest.y));
+    y += clamp(deform3.y, -1.2, 1.2) * 0.055 * tail_w;
 
     // Whole-body bob, horizontal shift & subtle shake
     x += clamp(deform1.y, -0.04, 0.04) + clamp(deform3.z, -0.012, 0.012);
     y += clamp(deform1.x, -0.015, 0.040) + clamp(deform3.w, -0.012, 0.012);
 
-    // Volumetric 3D relief with weight-gated rear thickness offset (no ghosting on thin ahoge/edges)
-    float vol = smoothstep(0.05, 0.35, d);
-    float z = d * zScale + zBias * vol;
+    // Volumetric 3D relief with stitched rear shell (thick == 0 at all edges prevents double-outline ghosting)
+    float z = d * zScale + zBias * thick;
     float yaw = clamp(extra.x * 0.20 + look.x * 0.20, -0.22, 0.22);
     float pitch = clamp(extra.y * 0.14 + look.y * 0.14, -0.15, 0.15);
     float cy = cos(yaw), syaw = sin(yaw);
@@ -76,7 +86,7 @@ void main() {
     float zoom = clamp(look.z, 0.88, 1.18);
     vec2 cam = vec2(look.x * 0.28, look.y * 0.19);
     float dist = focal - (rz - 0.16) * 0.68;
-    vec2 proj = (vec2(rx, ry) - cam * (rz - 0.16) * 1.05) * (focal / max(1.0, dist)) * 1.015 * zoom;
+    vec2 proj = (vec2(rx, ry) - cam * (rz - 0.16) * 1.05) * (focal / max(1.0, dist)) * 1.000 * zoom;
     proj.x /= max(0.5, aspect);
 
     v_pos = vec3(rx, ry, rz);

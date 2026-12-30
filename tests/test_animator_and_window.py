@@ -49,6 +49,9 @@ class TestAnimatorAndWindow(unittest.TestCase):
             texts = [a.text() for a in menu.actions() if a.text()]
             self.assertTrue(any("小猫发疯" in t for t in texts))
             self.assertTrue(any("抱抱大鲔鱼" in t for t in texts))
+            subitems = [item.text() for a in menu.actions() if a.menu() for item in a.menu().actions()]
+            self.assertIn("伸腿坐坐", subitems)
+            self.assertIn("乖乖跪坐", subitems)
             win.close()
 
     def test_2d_walk_zero_alpha_flicker(self) -> None:

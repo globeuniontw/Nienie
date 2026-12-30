@@ -14,28 +14,39 @@
       "accessories": "fluffy white cat ears, large fluffy white cat tail wrapped with crimson-red and pink ribbons, pastel pink pig sleep mask worn high on forehead with closed - - eyes oval snout blush ovals frilly lace border pink side bows and red-white striped bell tassels on left bang, cute flat gray-and-white big tuna (大鮪魚) plushie prop",
       "sheets": [
         "assets/design_sheets/pajama_sheet_1.png",
-        "assets/design_sheets/pajama_sheet_2.png"
+        "assets/design_sheets/pajama_sheet_2.png",
+        "assets/design_sheets/pajama_sheet_3.png",
+        "assets/design_sheets/pajama_sheet_4.png",
+        "assets/design_sheets/seiza.png"
       ]
     },
     "jk": {
       "name_zh_CN": "水手服 JK 小猫",
       "name_zh_TW": "水手服 JK 小貓",
       "hair_color": "silver-white hair with pastel pink and light-cyan iridescent streaks and pastel star accents",
-      "hair_style": "high twin-tails tied with small black ribbon bows spiraling into 3-tier drill curls, soft bangs, curved top ahoge loop, two wavy gold hairpins on left bang",
+      "hair_style": "long straight silver-white hair, straight twin-tails with small black ribbon bows, no curls, soft bangs, curved top ahoge loop, two wavy gold hairpins on left bang",
       "eye_color": "purple-pink gradient eyes with star-shaped highlights, tiny beauty mark under left eye, faint pastel heart mark on right cheek, cute single fang",
       "outfit": "white collared shirt under off-shoulder light-blue and white sailor track jacket with double-stripe collar and cuffs, black chest bow, round cat pin on right collar, pink X ribbon on left sleeve, black pleated mini-skirt with pastel blue-pink gradient pleat panel, black right thigh garter, white slouchy socks with two gray-blue stripes, glossy black Mary Jane shoes",
       "accessories": "fluffy white cat ears, fluffy white cat tail, black leather choker with silver O-ring, black cross pendant necklace, grey handheld microphone with light-blue ribbon bow, big tuna (大鮪魚) plushie prop",
       "sheets": [
         "assets/design_sheets/jk_sheet_1.png",
-        "assets/design_sheets/jk_sheet_2.png"
+        "assets/design_sheets/jk_sheet_2.png",
+        "assets/design_sheets/jk_sheet_3.png",
+        "assets/design_sheets/jk_sheet_4.png",
+        "assets/design_sheets/seiza.png"
       ]
     }
   },
   "reference_images": [
     "assets/design_sheets/pajama_sheet_1.png",
     "assets/design_sheets/pajama_sheet_2.png",
+    "assets/design_sheets/pajama_sheet_3.png",
+    "assets/design_sheets/pajama_sheet_4.png",
     "assets/design_sheets/jk_sheet_1.png",
-    "assets/design_sheets/jk_sheet_2.png"
+    "assets/design_sheets/jk_sheet_2.png",
+    "assets/design_sheets/jk_sheet_3.png",
+    "assets/design_sheets/jk_sheet_4.png",
+    "assets/design_sheets/seiza.png"
   ],
   "palettes": {
     "pajama": {

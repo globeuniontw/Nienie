@@ -95,6 +95,8 @@ def build_pet_menu(pet_window, config, parent=None, *, menu=None) -> QMenu:
     more_enabled = not pet_window.fsm.dnd_locked
     more_menu.setEnabled(more_enabled)
     for label, handler in (
+        (t("乖乖跪坐", "乖乖跪坐"), pet_window.action_sit),
+        (t("伸腿坐坐", "伸腿坐坐"), pet_window.action_lounge),
         (t("雙手比心 ♥", "双手比心 ♥"), pet_window.action_heart),
         (t("輕快跳舞 ♪", "轻快跳舞 ♪"), pet_window.action_dance),
         (t("伸個懶腰", "伸个懒腰"), pet_window.action_stretch),

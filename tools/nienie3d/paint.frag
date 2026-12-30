@@ -43,5 +43,5 @@ void main() {
     float shade = (0.96 + 0.06 * diff) * layerShade;
     vec3 col = base.rgb * tint * shade + vec3(0.03) * spec * viewAngle * layerShade;
 
-    frag = vec4(clamp(col, 0.0, 1.0), base.a);
+    frag = vec4(clamp(col, 0.0, 1.0) * base.a, base.a);
 }

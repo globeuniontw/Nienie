@@ -1,4 +1,4 @@
-"""Procedural 60Hz pose & deformation solver for all 17 Nienie 3D actions."""
+"""Procedural 60Hz pose & deformation solver for all 18 Nienie 3D actions."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -12,16 +12,12 @@ def _smoothstep(t: float) -> float:
     return x * x * (3.0 - 2.0 * x)
 
 
-def _cycle_frame(phase: float, count: int, blend_window: float = 0.28) -> tuple[int, int, float]:
-    """Return (cur_idx, next_idx, smooth_blend) for silky frame interpolation."""
-    if count <= 1:
-        return 0, 0, 0.0
-    pos = phase % count
-    idx = int(pos)
-    frac = pos - idx
-    start = max(0.0, 1.0 - blend_window)
-    blend = _smoothstep((frac - start) / max(1e-4, blend_window)) if frac > start else 0.0
-    return idx, (idx + 1) % count, blend
+def _gesture(p: PoseParams, u: float, *keys: tuple[float, str, int]) -> None:
+    """Hold inked poses between beats. Never dissolve two different silhouettes."""
+    for start, state, idx in keys:
+        if u < start:
+            break
+        p.sprite_state, p.frame_idx = state, idx
 
 
 @dataclass
@@ -69,27 +65,26 @@ def pose(action: str, elapsed: float) -> PoseParams:
         p.bob_y = 0.008 * math.sin(u * tau)
         p.head_tilt = 0.025 * math.sin(u * tau * 0.5)
         p.hair_sway = 0.020 * math.sin(u * tau - 0.6)
-        p.tail_wag = 0.35 * math.sin(u * tau * 1.5)
-        # Smooth blink around u = 0.44..0.54 and gentle fang tilt around u = 0.78..0.92
-        if 0.44 < u < 0.54:
-            p.frame_idx = 0
-            p.next_frame_idx = 1
-            p.frame_blend = math.sin(((u - 0.44) / 0.10) * math.pi)
-        elif 0.78 < u < 0.92:
-            p.frame_idx = 0
-            p.next_frame_idx = 2
-            p.frame_blend = math.sin(((u - 0.78) / 0.14) * math.pi)
+        p.tail_wag = 0.55 * math.sin(u * tau * 2.0)
+        p.ear_wiggle = 0.42 * math.exp(-((u - 0.68) / 0.055) ** 2) * math.sin(64 * u)
+        # Crisp discrete blink & fang expression (zero arm-pose cross-ghosting on jk idle_03)
+        if 0.46 <= u < 0.51:
+            p.frame_idx = 1
+        elif 0.78 <= u < 0.92:
+            p.frame_idx = 2
         else:
             p.frame_idx = 0
+        p.next_frame_idx = p.frame_idx
+        p.frame_blend = 0.0
 
     elif action == "butterfly":
         # Butterfly flutters in, hovers near her raised wave hand, then flies away
-        p.sprite_state = "special:wave" if 0.20 < u < 0.80 else "idle"
-        p.frame_idx = 0
+        _gesture(p, u, (0.12, "wave", 0), (0.23, "special:wave", 0),
+                 (0.75, "wave", 1), (0.86, "wave", 0), (0.93, "idle", 0))
         p.breath = 0.5 + 0.5 * math.sin(u * tau * 2.0)
         p.bob_y = 0.012 * math.sin(u * tau * 2.0)
         p.head_tilt = -0.09 * math.sin(u * math.pi)
-        p.head_yaw = 0.32 * math.sin(u * math.pi)
+        p.head_yaw = -0.36 * math.sin(u * math.pi)
         p.ear_wiggle = 0.3 * math.sin(u * tau * 4.0)
         p.hair_sway = 0.03 * math.sin(u * tau * 1.5)
         p.tail_wag = 0.7 * math.sin(u * tau * 3.0)
@@ -97,25 +92,28 @@ def pose(action: str, elapsed: float) -> PoseParams:
         p.prop_phase = t * 14.0
         if u < 0.25:
             k = _smoothstep(u / 0.25)
-            p.prop_x = -0.78 + k * 0.46
-            p.prop_y = 0.52 - k * 0.40 + 0.06 * math.sin(t * 9.0)
+            p.prop_x = -0.83 + k * 0.32
+            p.prop_y = 0.62 - k * 0.47 + 0.06 * math.sin(t * 9.0) * (1.0 - k)
             p.prop_z = 0.18 + 0.08 * math.sin(t * 6.0)
             p.prop_alpha = min(1.0, u / 0.08)
         elif u < 0.75:
             k = (u - 0.25) / 0.50
-            p.prop_x = -0.32 + 0.04 * math.sin(k * tau * 2.0)
-            p.prop_y = 0.12 + 0.035 * math.sin(k * tau * 3.0)
+            p.prop_x = -0.51 + 0.04 * math.sin(k * tau * 2.0)
+            p.prop_y = 0.15 + 0.035 * math.sin(k * tau * 3.0)
             p.prop_z = 0.24
             p.prop_alpha = 1.0
         else:
             k = _smoothstep((u - 0.75) / 0.25)
-            p.prop_x = -0.32 + k * 1.05
-            p.prop_y = 0.12 + k * 0.58 + 0.05 * math.sin(t * 10.0)
+            p.prop_x = -0.51 - k * 0.39
+            p.prop_y = 0.15 + k * 0.60 + 0.05 * math.sin(t * 10.0) * k
             p.prop_z = 0.22 - k * 0.10
             p.prop_alpha = max(0.0, 1.0 - max(0.0, (k - 0.65) / 0.35))
 
     elif action == "wave":
-        p.sprite_state = "special:wave"
+        _gesture(p, u, (0.04, "wave", 0), (0.12, "special:wave", 0),
+                 (0.20, "wave", 1), (0.31, "special:wave", 0), (0.40, "wave", 1),
+                 (0.51, "special:wave", 0), (0.60, "wave", 1), (0.70, "wave", 2),
+                 (0.87, "wave", 0), (0.95, "idle", 0))
         env = math.sin(u * math.pi)
         p.bob_y = 0.025 * abs(math.sin(u * tau * 2.0)) * env
         p.head_tilt = 0.07 * math.sin(u * tau * 2.5)
@@ -132,8 +130,8 @@ def pose(action: str, elapsed: float) -> PoseParams:
         p.tail_wag = 1.2 * math.sin(u * tau * 4.0)
         p.blush_boost = 0.32
         p.prop_kind = 2
-        p.prop_x = 0.28 * math.sin(u * tau)
-        p.prop_y = 0.32 + 0.12 * u
+        p.prop_x = 0.64 + 0.08 * math.sin(u * tau)
+        p.prop_y = 0.42 + 0.38 * u
         p.prop_z = 0.22
         p.prop_phase = t * 5.0
         p.prop_alpha = math.sin(u * math.pi)
@@ -176,22 +174,23 @@ def pose(action: str, elapsed: float) -> PoseParams:
         p.hair_sway = 0.08 * math.sin(u * tau * 5.0)
         p.head_pitch = -0.20
 
-    elif action == "sit":
-        p.sprite_state = "sit"
-        if 0.55 < u < 0.85:
-            p.frame_idx = 0
-            p.next_frame_idx = 1
-            p.frame_blend = math.sin(((u - 0.55) / 0.30) * math.pi)
-        else:
-            p.frame_idx = 0
+    elif action in ("sit", "lounge"):
+        p.sprite_state = action
+        p.frame_idx = int(0.55 < u < 0.76)
         p.breath = 0.5 + 0.5 * math.sin(u * tau)
         p.bob_y = 0.005 * math.sin(u * tau)
         p.head_tilt = 0.035 * math.sin(u * tau * 0.5)
-        p.tail_wag = 0.4 * math.sin(u * tau)
+        if action == "lounge":
+            p.frame_idx = int(0.30 < u < 0.62)
+            p.head_tilt = 0.045 * math.sin(u * tau)
+            p.hair_sway = 0.02 * math.sin(u * tau - 0.6)
 
     elif action == "sing":
         p.sprite_state = "sing"
-        p.frame_idx, p.next_frame_idx, p.frame_blend = _cycle_frame(u * 4.0, 4, 0.32)
+        idx = int((u * 4.0) % 4)
+        p.frame_idx = idx
+        p.next_frame_idx = idx
+        p.frame_blend = 0.0
         beat = math.sin(u * tau * 2.0)
         p.bob_y = 0.026 * abs(beat)
         p.head_tilt = 0.08 * math.sin(u * tau)
@@ -199,17 +198,15 @@ def pose(action: str, elapsed: float) -> PoseParams:
         p.tail_wag = 0.95 * math.sin(u * tau * 2.0)
         p.breath = 0.5 + 0.5 * math.sin(u * tau * 4.0)
         p.prop_kind = 3
-        p.prop_x = 0.34 * math.cos(u * tau * 1.5)
-        p.prop_y = 0.25 + 0.16 * math.sin(u * tau * 2.0)
+        p.prop_x = 0.68 + 0.055 * math.cos(u * tau * 2.0)
+        p.prop_y = 0.49 + 0.23 * math.sin(u * tau * 2.0)
         p.prop_z = 0.22
-        p.prop_phase = t * 6.0
+        p.prop_phase = u * tau * 3.0
         p.prop_alpha = 0.95
 
     elif action == "sleep":
         p.sprite_state = "sleep"
-        p.frame_idx = 0
-        p.next_frame_idx = 1
-        p.frame_blend = 0.5 - 0.5 * math.cos(u * tau)
+        p.frame_idx = int(0.35 < u < 0.72)
         breathe = math.sin(u * tau)
         p.breath = 0.5 + 0.5 * breathe
         p.squash_y = 1.0 + 0.022 * breathe
@@ -234,14 +231,15 @@ def pose(action: str, elapsed: float) -> PoseParams:
         p.squash_y = 1.0 + 0.018 * math.sin(u * tau * 2.0)
         p.blush_boost = 0.18
         p.prop_kind = 2
-        p.prop_x = -0.30
-        p.prop_y = 0.26 + 0.10 * u
+        p.prop_x = -0.61
+        p.prop_y = 0.45 + 0.31 * u
         p.prop_z = 0.20
         p.prop_phase = t * 3.0
         p.prop_alpha = 0.65 * math.sin(u * math.pi)
 
     elif action == "heart":
-        p.sprite_state = "special:happy"
+        _gesture(p, u, (0.04, "special:happy", 0), (0.19, "special:heart", 0),
+                 (0.86, "special:happy", 0), (0.96, "idle", 0))
         pulse = math.sin(u * tau * 2.0)
         p.bob_y = 0.032 * abs(pulse)
         p.squash_y = 1.0 + 0.055 * math.sin(u * tau * 4.0)
@@ -250,36 +248,37 @@ def pose(action: str, elapsed: float) -> PoseParams:
         p.blush_boost = 0.42
         p.tail_wag = 1.3 * math.sin(u * tau * 4.0)
         p.prop_kind = 2
-        p.prop_x = 0.0
-        p.prop_y = 0.34 + 0.10 * math.sin(u * math.pi)
+        rise = _smoothstep((u - 0.20) / 0.64)
+        p.prop_x = 0.74 * _smoothstep(rise * 2.0)
+        p.prop_y = -0.32 + 1.04 * rise ** 2
         p.prop_z = 0.30
         p.prop_phase = t * 7.0
-        p.prop_alpha = math.sin(u * math.pi)
+        p.prop_alpha = _smoothstep((u - 0.19) / 0.1) * _smoothstep((0.94 - u) / 0.12)
 
     elif action == "dance":
-        p.sprite_state = "special:wave" if (int(u * 4) % 2 == 0) else "idle"
-        p.frame_idx = 2 if (int(u * 4) % 2 == 1) else 0
-        beat = u * tau * 3.0
-        p.bob_y = 0.045 * abs(math.sin(beat))
-        p.shift_x = 0.045 * math.sin(beat * 0.5)
-        p.lean = 0.095 * math.sin(beat * 0.5)
-        p.head_tilt = -0.10 * math.sin(beat * 0.5)
-        p.hair_sway = 0.10 * math.sin(beat - 0.5)
-        p.tail_wag = 1.45 * math.sin(beat)
-        p.squash_y = 1.0 + 0.05 * math.cos(beat * 2.0)
-        p.squash_x = 1.0 / p.squash_y
+        p.sprite_state = "dance"
+        p.frame_idx = (0, 1, 2, 1)[int(u * 8) % 4]
+        beat = u * tau * 4.0
+        rock = math.cos(beat * 0.5 - 0.6)
+        p.bob_y = 0.031 * math.sin(beat) ** 2
+        p.shift_x = -0.036 * rock
+        p.lean = -0.028 * rock
+        p.head_tilt = 0.064 * rock
+        p.hair_sway = 0.04 * math.sin(beat - 0.5)
+        p.tail_wag = 0.95 * math.sin(beat)
+        p.squash_y = 1.0 - 0.028 * math.cos(beat * 2.0)
         p.prop_kind = 3
-        p.prop_x = 0.38 * math.sin(beat)
-        p.prop_y = 0.28 + 0.10 * math.cos(beat * 2.0)
+        p.prop_x = 0.74 * (1 if rock >= 0 else -1)
+        p.prop_y = 0.58 + 0.15 * math.sin(beat)
         p.prop_z = 0.24
-        p.prop_phase = t * 8.0
-        p.prop_alpha = 0.9
+        p.prop_phase = u * tau * 3.0
+        p.prop_alpha = abs(rock)
 
     elif action == "stretch":
-        p.sprite_state = "special:wave" if u < 0.72 else "idle"
-        p.frame_idx = 1 if (0.20 < u < 0.75) else 0
+        _gesture(p, u, (0.08, "idle", 1), (0.19, "special:stretch", 0),
+                 (0.79, "idle", 1), (0.91, "idle", 0))
         arc = math.sin(u * math.pi)
-        p.squash_y = 1.0 + 0.095 * arc
+        p.squash_y = 1.0 + 0.034 * arc
         p.squash_x = 1.0 - 0.055 * arc
         p.bob_y = 0.025 * arc
         p.head_pitch = 0.24 * arc
@@ -287,7 +286,8 @@ def pose(action: str, elapsed: float) -> PoseParams:
         p.tail_wag = 0.8 * math.sin(u * tau * 2.0)
 
     elif action == "shy":
-        p.sprite_state = "special:happy"
+        _gesture(p, u, (0.07, "special:happy", 0), (0.17, "special:shy", 0),
+                 (0.84, "special:happy", 0), (0.95, "idle", 0))
         wobble = math.sin(u * tau * 3.0)
         p.bob_y = -0.015 * math.sin(u * math.pi)
         p.head_tilt = 0.11 * math.sin(u * math.pi)
@@ -314,36 +314,34 @@ def pose(action: str, elapsed: float) -> PoseParams:
         p.ear_wiggle = 0.55 * math.sin(u * tau * 3.0)
 
     elif action == "crazy":
-        # 小猫发疯!! Chaotic high-energy bounce, wiggle, rage/lightning stars!
-        seq = ("drag", "idle", "fall", "special:happy")
-        idx = int(u * 10.0) % len(seq)
-        p.sprite_state = seq[idx]
-        p.frame_idx = 3 if p.sprite_state == "idle" else (idx % 2)
-        p.next_frame_idx = p.frame_idx
-        p.frame_blend = 0.0
-        frenzy = u * tau * 7.0
-        p.bob_y = 0.068 * abs(math.sin(frenzy))
-        p.shift_x = 0.042 * math.sin(frenzy * 0.8)
-        p.shake_x = 0.018 * math.sin(t * 58.0)
-        p.shake_y = 0.014 * math.cos(t * 64.0)
-        p.head_tilt = 0.18 * math.sin(frenzy * 0.9)
-        p.lean = 0.12 * math.cos(frenzy * 0.7)
-        p.hair_sway = 0.16 * math.sin(frenzy * 1.2)
-        p.ear_wiggle = 1.15 * math.sin(t * 42.0)
-        p.tail_wag = 1.8 * math.sin(t * 28.0)
-        p.squash_y = 1.0 + 0.11 * math.sin(frenzy * 1.5)
-        p.squash_x = 1.0 / p.squash_y
-        p.blush_boost = 0.35
+        p.sprite_state = "crazy"
+        # Puff up, spring into the air twice, go dizzy, then settle on both feet.
+        p.frame_idx = (0, 0, 1, 1, 0, 1, 1, 2, 2, 2, 1, 0)[int(u * 12)]
+        frenzy = u * tau * 6.0
+        airborne = p.frame_idx != 0
+        p.bob_y = 0.035 * abs(math.sin(frenzy)) if airborne else 0.0
+        p.shift_x = 0.025 * math.sin(u * tau * 3.0)
+        p.shake_x = 0.010 * math.sin(u * tau * 18)
+        p.shake_y = 0.008 * math.sin(u * tau * 15)
+        p.head_tilt = 0.061 * math.sin(u * tau * 4)
+        p.lean = 0.035 * math.cos(frenzy)
+        p.hair_sway = 0.021 * math.sin(frenzy - 0.45)
+        p.ear_wiggle = 0.44 * math.sin(frenzy * 2)
+        p.tail_wag = math.sin(frenzy)
+        p.squash_y = 1.0 - 0.035 * math.cos(frenzy * 2.0)
         p.tint_r = 1.06
         p.tint_g = 0.97
         p.tint_b = 0.97
         p.prop_kind = 4
-        p.prop_x = 0.62 + 0.08 * math.cos(t * 10.0)
-        p.prop_y = 0.62 + 0.08 * math.sin(t * 12.0)
+        p.prop_x = 0.72 + 0.08 * math.cos(u * tau * 4)
+        p.prop_y = 0.67 + 0.08 * math.sin(u * tau * 4)
         p.prop_z = 0.28
-        p.prop_phase = t * 18.0
+        p.prop_phase = u * tau * 6
         p.prop_alpha = 1.0
 
+    p.next_frame_idx = p.frame_idx
+    if action in ("walk", "sit", "lounge", "sleep", "plushie", "crazy", "dance"):
+        p.tail_wag = 0.0
     # Gentle safety clamps so animations stay crisp and never rubber-warp the character.
     p.squash_y = max(0.96, min(1.04, p.squash_y))
     p.squash_x = 1.0 / p.squash_y

@@ -4,10 +4,16 @@ from __future__ import annotations
 import base64
 import io
 import json
+import sys
 from pathlib import Path
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from tools.nienie3d.actions import pose
+from tools.nienie3d.clips import CLIPS, STATE_FRAMES
+
 SPRITES = ROOT / "assets" / "sprites"
 OUT = ROOT / "preview" / "Nienie-3D.html"
 
@@ -17,6 +23,9 @@ PREVIEW_ACTIONS = [
     ("wave", "挥手招呼", "揮手招呼"),
     ("happy", "捧脸微笑", "捧臉微笑"),
     ("walk", "散步", "散步"),
+    ("drag", "拎起小猫", "拎起小貓"),
+    ("fall", "空中落下", "空中落下"),
+    ("lounge", "伸腿坐坐", "伸腿坐坐"),
     ("sing", "唱歌 ♪", "唱歌 ♪"),
     ("plushie", "抱抱玩偶", "抱抱玩偶"),
     ("crazy", "小猫发疯！", "小貓發瘋！"),
@@ -25,7 +34,7 @@ PREVIEW_ACTIONS = [
     ("stretch", "伸个懒腰", "伸個懶腰"),
     ("shy", "害羞遮脸", "害羞遮臉"),
     ("peek", "歪头探看", "歪頭探看"),
-    ("sit", "坐下发呆", "坐下發呆"),
+    ("sit", "乖乖跪坐", "乖乖跪坐"),
     ("sleep", "晚安睡觉", "晚安睡覺"),
 ]
 
@@ -40,60 +49,59 @@ def _b64_png(path: Path, size: int = 256) -> str:
 
 def _b64_relief(path: Path, size: int = 128) -> str:
     import numpy as np
-    import sys
-    if str(ROOT) not in sys.path:
-        sys.path.insert(0, str(ROOT))
-    from tools.nienie3d.relief import build_relief_map
+    from tools.nienie3d.relief import build_relief_map, build_thickness_map
 
     with Image.open(path) as im:
         hmap = build_relief_map(im, size=size)
-    u8 = np.clip(hmap * 255.0, 0, 255).astype(np.uint8)
+        tmap = build_thickness_map(im, size=size)
+    rgb = np.stack([
+        np.clip(hmap * 255.0, 0, 255),
+        np.clip(tmap * 255.0, 0, 255),
+        np.zeros_like(hmap),
+    ], axis=-1).astype(np.uint8)
     buf = io.BytesIO()
-    Image.fromarray(u8, "L").save(buf, format="PNG", optimize=True)
+    Image.fromarray(rgb, "RGB").save(buf, format="PNG", optimize=True)
     return base64.b64encode(buf.getvalue()).decode("ascii")
 
 
 def build() -> Path:
     skins_data: dict[str, dict[str, dict[str, str]]] = {}
-    state_map = {
-        "idle": "idle/idle_01.png",
-        "idle_blink": "idle/idle_02.png",
-        "idle_fang": "idle/idle_03.png",
-        "idle_deadpan": "idle/idle_04.png",
-        "walk": "walk/walk_01.png",
-        "walk_2": "walk/walk_02.png",
-        "walk_3": "walk/walk_03.png",
-        "walk_4": "walk/walk_04.png",
-        "sing": "sing/sing_01.png",
-        "sing_2": "sing/sing_02.png",
-        "sing_3": "sing/sing_03.png",
-        "sing_4": "sing/sing_04.png",
-        "sit": "sit/sit_01.png",
-        "sleep": "sleep/sleep_01.png",
-        "drag": "drag/drag_01.png",
-        "fall": "fall/fall_01.png",
-        "wave": "special/wave.png",
-        "happy": "special/happy.png",
-        "plushie": "special/plushie.png",
-    }
+    state_map = {path: path for group in STATE_FRAMES.values() for path in group}
     for skin in ("pajama", "jk"):
         base = SPRITES if skin == "pajama" else (SPRITES / skin)
         tex_dict: dict[str, str] = {}
         dep_dict: dict[str, str] = {}
         for key, rel in state_map.items():
             p = base / rel
-            if not p.is_file():
-                p = base / "idle" / "idle_01.png"
-            tex_dict[key] = _b64_png(p, 256)
+            master = SPRITES / "hd" / p.relative_to(SPRITES)
+            tex_dict[key] = _b64_png(master, 448) if master.is_file() else _b64_png(p, 256)
             dep_dict[key] = _b64_relief(p, 128)
         skins_data[skin] = {"tex": tex_dict, "depth": dep_dict}
 
+    timelines = {}
+    for action, (duration, count, _) in CLIPS.items():
+        frames = []
+        for i in range(2 * count):
+            p = pose(action, i * duration / (2 * count))
+            frame = STATE_FRAMES[p.sprite_state][p.frame_idx]
+            values = (p.bob_y, p.shift_x, p.head_tilt, p.lean,
+                      p.squash_x, p.squash_y, p.breath, p.hair_sway,
+                      p.ear_wiggle, p.tail_wag, p.shake_x, p.shake_y,
+                      p.head_yaw, p.head_pitch, p.prop_kind, p.prop_x,
+                      p.prop_y, p.prop_phase, p.prop_alpha)
+            frames.append([frame, *(round(x, 5) for x in values)])
+        timelines[action] = (duration, frames)
     payload = {
+        "timelines": timelines,
         "skins": skins_data,
         "actions": PREVIEW_ACTIONS,
     }
     html = HTML_TEMPLATE.replace("__DATA__", json.dumps(payload, separators=(",", ":")))
     OUT.parent.mkdir(parents=True, exist_ok=True)
+    for name in ("mesh.vert", "paint.frag", "prop.frag", "full.vert"):
+        shader = (ROOT / "tools" / "nienie3d" / name).read_text("utf-8")
+        shader = shader.replace("#version 330", "#version 300 es\nprecision highp float;\nprecision highp int;")
+        html = html.replace("__" + name + "__", shader)
     OUT.write_text(html, encoding="utf-8")
     print(f"Wrote standalone preview: {OUT} ({OUT.stat().st_size} bytes)")
     return OUT
@@ -137,13 +145,13 @@ HTML_TEMPLATE = """<!doctype html>
   }
   @media (max-width: 780px) { .stage-wrap { grid-template-columns: 1fr; } }
   .stage {
-    position: relative; aspect-ratio: 4/3; min-height: 360px; border-radius: 26px;
+    position: relative; align-self:center; width:100%; aspect-ratio: 1.14; border-radius: 26px;
     border: 1px solid var(--line); overflow: hidden;
     background: radial-gradient(circle at 50% 42%, rgba(255,255,255,0.92), rgba(242,235,255,0.55) 60%, rgba(255,222,236,0.45));
     box-shadow: 0 20px 48px rgba(130, 82, 130, 0.14);
     display: flex; align-items: center; justify-content: center;
   }
-  canvas { width: 100%; height: 100%; display: block; cursor: grab; }
+  canvas { position:absolute; inset:0; width: 100%; height: 100%; display: block; cursor: grab; }
   canvas:active { cursor: grabbing; }
   .badge {
     position: absolute; top: 14px; left: 16px; padding: 5px 12px; border-radius: 999px;
@@ -198,106 +206,32 @@ HTML_TEMPLATE = """<!doctype html>
 <script id="pack" type="application/json">__DATA__</script>
 <script>
 const PACK = JSON.parse(document.getElementById("pack").textContent);
-let skin = "pajama", action = "calm", lang = "zh_CN", parallax = 0.8, autoOrbit = false, paused = false;
+let skin = "pajama", action = "calm", lang = "zh_TW", parallax = 0.8, autoOrbit = false, paused = false;
 let targetX = 0, targetY = 0, camX = 0, camY = 0, elapsed = 0, lastT = performance.now();
 
 const canvas = document.getElementById("gl");
-const gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: false, antialias: true });
+const gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: true });
 const badge = document.getElementById("statusBadge");
 
-const VS = `#version 300 es
-precision highp float;
-layout(location=0) in vec2 a_uv;
-uniform sampler2D depthMap;
-uniform sampler2D depthMapNext;
-uniform float frameBlend;
-uniform vec3 look;
-uniform vec4 deform1;
-uniform vec4 deform2;
-uniform vec4 deform3;
-uniform float aspect;
-uniform float zScale;
-uniform float zBias;
-out vec2 v_uv;
-void main(){
-  v_uv = a_uv;
-  float d = mix(texture(depthMap, v_uv).r, texture(depthMapNext, v_uv).r, frameBlend);
-  float x = (a_uv.x - 0.5) * 2.0;
-  float y = (0.5 - a_uv.y) * 2.0;
-  float sy = clamp(deform2.y, 0.96, 1.04) * (1.0 + 0.008 * deform2.z);
-  float sx = clamp(deform2.x, 0.96, 1.04) * (1.0 + 0.005 * deform2.z);
-  x *= sx;
-  y = -1.0 + (y + 1.0) * sy;
-  x += clamp(deform1.w, -0.04, 0.04) * (y + 1.0) * 0.25;
-  float a = clamp(deform1.z, -0.10, 0.10);
-  float ca = cos(a), sa = sin(a);
-  vec2 rel = vec2(x, y + 0.78);
-  x = rel.x*ca - rel.y*sa;
-  y = rel.x*sa + rel.y*ca - 0.78;
-  float sideW = smoothstep(0.56, 0.92, abs(x)) * smoothstep(0.35, -0.55, y);
-  float earW = smoothstep(0.65, 0.94, y) * smoothstep(0.18, 0.55, abs(x));
-  float earSide = smoothstep(-0.18, 0.18, x) * 2.0 - 1.0;
-  x += clamp(deform2.w * 0.22, -0.012, 0.012) * sideW + clamp(deform3.z, -0.012, 0.012);
-  y += clamp(deform3.x * 0.016, -0.008, 0.008) * earW * earSide + clamp(deform1.x, -0.015, 0.040) + clamp(deform3.w, -0.012, 0.012);
-  float vol = smoothstep(0.05, 0.35, d);
-  float z = d * zScale + zBias * vol;
-  float yaw = clamp(look.x * 0.20, -0.22, 0.22);
-  float pitch = clamp(look.y * 0.14, -0.15, 0.15);
-  float rx = x*cos(yaw) + z*sin(yaw);
-  float rz = -x*sin(yaw) + z*cos(yaw);
-  float ry = y*cos(pitch) - rz*sin(pitch);
-  rz = y*sin(pitch) + rz*cos(pitch);
-  float focal = 3.8;
-  vec2 cam = vec2(look.x * 0.28, look.y * 0.19);
-  vec2 proj = (vec2(rx, ry) - cam*(rz - 0.16)*1.05) * (focal / max(1.0, focal - (rz - 0.16)*0.68)) * 1.015;
-  proj.x /= max(0.5, aspect);
-  gl_Position = vec4(proj, -rz*0.2, 1.0);
-}`;
-
-const FS = `#version 300 es
-precision highp float;
-uniform sampler2D spriteTex;
-uniform sampler2D depthMap;
-uniform sampler2D spriteTexNext;
-uniform sampler2D depthMapNext;
-uniform float frameBlend;
-uniform vec3 look;
-uniform vec3 tint;
-uniform float layerShade;
-in vec2 v_uv;
-out vec4 frag;
-void main(){
-  vec4 b0 = texture(spriteTex, v_uv);
-  vec4 b1 = texture(spriteTexNext, v_uv);
-  float a = mix(b0.a, b1.a, frameBlend);
-  vec3 rgb = a > 1e-4 ? mix(b0.rgb * b0.a, b1.rgb * b1.a, frameBlend) / a : b0.rgb;
-  vec4 b = vec4(rgb, a);
-  if (b.a < 0.02) discard;
-  float e = 1.0 / 64.0;
-  float hx = texture(depthMap, v_uv + vec2(e,0)).r - texture(depthMap, v_uv - vec2(e,0)).r;
-  float hy = texture(depthMap, v_uv + vec2(0,e)).r - texture(depthMap, v_uv - vec2(0,e)).r;
-  vec3 n = normalize(vec3(-hx*4.5, hy*4.5, 1.0));
-  vec3 key = normalize(vec3(-0.32 + look.x*0.32, 0.48 + look.y*0.25, 0.88));
-  float diff = clamp(dot(n, key), 0.0, 1.0);
-  float shade = (0.96 + 0.06 * diff) * layerShade;
-  vec3 col = b.rgb * shade;
-  frag = vec4(clamp(col, 0.0, 1.0), b.a);
-}`;
-
+const VS = `__mesh.vert__`;
+const FS = `__paint.frag__`;
+const FULL = `__full.vert__`;
+const PROP = `__prop.frag__`;
 function mkShader(type, src){
   const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
   if(!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
   return s;
 }
-let prog, vao, idxCount = 0;
-const texCache = {};
+let prog, prop, vao, idxCount = 0;
+const texCache = {}, pending = [];
 function loadTex(b64, isGray){
-  const key = b64.slice(0, 48) + b64.length + isGray;
+  const key = b64;
   if(texCache[key]) return texCache[key];
   const tex = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, tex);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0,0,0,0]));
   const img = new Image();
+  pending.push(new Promise((done,fail)=>{img.onerror=fail; img.addEventListener("load",done)}));
   img.onload = () => {
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
@@ -316,7 +250,14 @@ if(gl){
   gl.attachShader(prog, mkShader(gl.VERTEX_SHADER, VS));
   gl.attachShader(prog, mkShader(gl.FRAGMENT_SHADER, FS));
   gl.linkProgram(prog);
-  const res = 44, verts = [], idxs = [];
+  prop = gl.createProgram();
+  gl.attachShader(prop, mkShader(gl.VERTEX_SHADER, FULL));
+  gl.attachShader(prop, mkShader(gl.FRAGMENT_SHADER, PROP));
+  gl.linkProgram(prop);
+  for(const program of [prog,prop]){
+    if(!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
+  }
+  const res = 60, verts = [], idxs = [];
   for(let r=0;r<=res;r++) for(let c=0;c<=res;c++) verts.push(c/res, r/res);
   for(let r=0;r<res;r++) for(let c=0;c<res;c++){
     const i = r*(res+1)+c, s = res+1;
@@ -331,34 +272,26 @@ if(gl){
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idxs), gl.STATIC_DRAW);
 }
 
-function pickPair(act, t){
-  const smooth = u => u*u*(3-2*u);
-  const cyc = (arr, rate) => {
-    const pos = (t * rate) % arr.length;
-    const i = Math.floor(pos), f = pos - i;
-    const b = f > 0.7 ? smooth((f - 0.7)/0.3) : 0;
-    return [arr[i], arr[(i+1)%arr.length], b];
-  };
-  if(act==="walk"){
-    const arr = ["walk","walk_2","walk_3","walk_4"];
-    const i = Math.floor(t * 6.25) % arr.length;
-    return [arr[i], arr[i], 0];
+const images = {};
+const ctx = gl ? null : canvas.getContext("2d");
+async function preload(){
+  const requests = [];
+  for(const [outfit, data] of Object.entries(PACK.skins)){
+    images[outfit] = {};
+    for(const [key, png] of Object.entries(data.tex)){
+      if(gl) {
+        loadTex(png, false);
+        loadTex(data.depth[key], true);
+      } else {
+        const im = new Image();
+        im.src = "data:image/png;base64," + png;
+        images[outfit][key] = im;
+        requests.push(im.decode());
+      }
+    }
   }
-  if(act==="sing") return cyc(["sing","sing_2","sing_3","sing_4"], 2.4);
-  if(act==="butterfly") return ["wave","wave",0];
-  if(act==="heart"||act==="shy") return ["happy","happy",0];
-  if(act==="dance"||act==="stretch") return cyc(["wave","idle"], 2.0);
-  if(act==="peek") return cyc(["idle_fang","idle_deadpan"], 0.8);
-  if(act==="crazy") return cyc(["drag","fall","idle_deadpan","happy"], 4.5);
-  if(act==="calm"){
-    const u = (t % 3.2) / 3.2;
-    if(u > 0.44 && u < 0.54) return ["idle","idle_blink", Math.sin(((u-0.44)/0.10)*Math.PI)];
-    return ["idle","idle",0];
-  }
-  const k = PACK.skins[skin].tex[act] ? act : "idle";
-  return [k, k, 0];
+  await Promise.all([...requests,...pending]);
 }
-
 function render(now){
   const dt = Math.min(0.05, (now - lastT)/1000); lastT = now;
   if(!paused) elapsed += dt;
@@ -371,15 +304,19 @@ function render(now){
   if(canvas.width !== Math.round(rect.width*dpr) || canvas.height !== Math.round(rect.height*dpr)){
     canvas.width = Math.round(rect.width*dpr); canvas.height = Math.round(rect.height*dpr);
   }
-  badge.textContent = `${skin} · ${action} · WebGL2`;
+  const [duration,frames] = PACK.timelines[action];
+  const f = frames[Math.floor((elapsed % duration) * frames.length / duration) % frames.length];
+  const k0 = f[0], k1 = k0, fb = 0;
+  const label = PACK.actions.find(a=>a[0]===action);
+  badge.textContent = label[lang==="zh_TW"?2:1] + (gl?" · 3D":" · 2D");
   if(gl && prog){
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clearColor(0,0,0,0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    gl.enable(gl.DEPTH_TEST); gl.enable(gl.BLEND);
+    gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     gl.useProgram(prog); gl.bindVertexArray(vao);
-    const [k0, k1, fb] = pickPair(action, elapsed);
+
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, loadTex(PACK.skins[skin].tex[k0], false));
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, loadTex(PACK.skins[skin].depth[k0], true));
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, loadTex(PACK.skins[skin].tex[k1], false));
@@ -389,22 +326,17 @@ function render(now){
     gl.uniform1i(gl.getUniformLocation(prog,"spriteTexNext"), 2);
     gl.uniform1i(gl.getUniformLocation(prog,"depthMapNext"), 3);
     gl.uniform1f(gl.getUniformLocation(prog,"frameBlend"), fb);
-    gl.uniform3f(gl.getUniformLocation(prog,"look"), camX, camY, 1.0);
-    const crazy = action==="crazy";
-    const bob = crazy ? 0.032*Math.abs(Math.sin(elapsed*12)) : (action==="walk" ? 0.016*Math.pow(Math.sin(elapsed*Math.PI*3.125), 2) : (action==="dance" ? 0.022*Math.abs(Math.sin(elapsed*6)) : 0.006*Math.sin(elapsed*2.4)));
-    const tilt = crazy ? 0.07*Math.sin(elapsed*10) : 0.025*Math.sin(elapsed*1.8);
-    const lean = action==="dance"?0.03*Math.sin(elapsed*4.0):(crazy?0.03*Math.cos(elapsed*9):0);
-    const shx = crazy ? 0.010*Math.sin(elapsed*42) : 0;
-    const shy = crazy ? 0.008*Math.cos(elapsed*48) : 0;
-    const sqy = crazy ? 1+0.035*Math.sin(elapsed*12) : 1+0.010*Math.sin(elapsed*2.6);
-    gl.uniform4f(gl.getUniformLocation(prog,"deform1"), bob, 0, tilt, lean);
-    gl.uniform4f(gl.getUniformLocation(prog,"deform2"), 1/sqy, sqy, 0.5+0.5*Math.sin(elapsed*2.2), 0.015*Math.sin(elapsed*2.6));
-    gl.uniform4f(gl.getUniformLocation(prog,"deform3"), crazy?0.35*Math.sin(elapsed*22):0, 0, shx, shy);
+    const margin = action==="crazy" ? .045*Math.min(1,Math.abs(camX)+Math.abs(camY)) : 0;
+    gl.uniform3f(gl.getUniformLocation(prog,"look"), camX, camY, 1-margin);
+    for(let j=0;j<3;j++){
+      gl.uniform4fv(gl.getUniformLocation(prog,"deform"+(j+1)), f.slice(1+j*4,5+j*4));
+    }
+    gl.uniform4f(gl.getUniformLocation(prog,"extra"), f[13], f[14], 0, 0);
     gl.uniform1f(gl.getUniformLocation(prog,"aspect"), canvas.width/Math.max(1,canvas.height));
-    gl.uniform3f(gl.getUniformLocation(prog,"tint"), crazy?1.06:1, crazy?0.96:1, crazy?0.96:1);
-    // Pass 1: rear volumetric thickness shell
-    gl.uniform1f(gl.getUniformLocation(prog,"zScale"), 0.24);
-    gl.uniform1f(gl.getUniformLocation(prog,"zBias"), -0.14);
+    gl.uniform3f(gl.getUniformLocation(prog,"tint"), 1, 1, 1);
+    // Pass 1: rear volumetric thickness shell (identical zScale stitches edge seam where thick == 0)
+    gl.uniform1f(gl.getUniformLocation(prog,"zScale"), 0.36);
+    gl.uniform1f(gl.getUniformLocation(prog,"zBias"), -0.18);
     gl.uniform1f(gl.getUniformLocation(prog,"layerShade"), 0.94);
     gl.drawElements(gl.TRIANGLES, idxCount, gl.UNSIGNED_SHORT, 0);
     // Pass 2: plump foreground relief
@@ -412,6 +344,29 @@ function render(now){
     gl.uniform1f(gl.getUniformLocation(prog,"zBias"), 0.0);
     gl.uniform1f(gl.getUniformLocation(prog,"layerShade"), 1.0);
     gl.drawElements(gl.TRIANGLES, idxCount, gl.UNSIGNED_SHORT, 0);
+    if(f[15] && f[19]>.01){
+      gl.disable(gl.DEPTH_TEST);
+      gl.enable(gl.BLEND);
+      gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+      gl.useProgram(prop);
+      const h = canvas.height;
+      gl.uniform2f(gl.getUniformLocation(prop,"center"), canvas.width*.5+(f[16]*.44+camX*.025)*h,
+                   h*(.5+f[17]*.44+camY*.025));
+      gl.uniform1f(gl.getUniformLocation(prop,"size"),h*(f[15]===1?.105:.088));
+      gl.uniform1i(gl.getUniformLocation(prop,"kind"),f[15]);
+      gl.uniform1f(gl.getUniformLocation(prop,"phase"),f[18]);
+      gl.uniform1f(gl.getUniformLocation(prop,"alpha"),f[19]);
+      gl.drawArrays(gl.TRIANGLES,0,3);
+    }
+  } else {
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    const side=Math.min(canvas.width,canvas.height);
+    ctx.save();
+    ctx.translate(canvas.width/2+side*(f[2]+f[11])/2,canvas.height-side*(f[1]+f[12])/2);
+    ctx.rotate(-f[3]);
+    ctx.scale(f[5],f[6]);
+    ctx.drawImage(images[skin][k0],-side/2,-side,side,side);
+    ctx.restore();
   }
   requestAnimationFrame(render);
 }
@@ -423,12 +378,13 @@ function buildActions(){
     const b = document.createElement("button");
     b.textContent = lang==="zh_CN"?cn:tw;
     if(id===action) b.className = "active";
-    b.onclick = () => { action = id; buildActions(); };
+    b.onclick = () => { action = id; elapsed=0; buildActions(); };
     grid.appendChild(b);
   });
 }
 function syncLang(){
   const tw = lang==="zh_TW";
+  document.getElementById("actHdr").textContent=tw?"互動動作":"互动动作";
   document.getElementById("titleTxt").textContent = tw?"捏捏yoo · 裸視 3D 視差桌寵預覽":"捏捏yoo · 裸视 3D 视差桌宠预览";
   document.getElementById("subTxt").textContent = tw?"移動滑鼠或拖曳體驗離軸 3D 視差 · 按 1/2 切換豬鼻睡衣與水手服 JK 造型":"移动鼠标或拖拽体验离轴 3D 视差 · 按 1/2 切换猪鼻睡衣与水手服 JK 造型";
   document.getElementById("skinPajama").textContent = tw?"1 · 豬鼻睡衣":"1 · 猪鼻睡衣";
@@ -464,7 +420,7 @@ window.addEventListener("keydown", e => {
   else if(e.key===" "){ e.preventDefault(); paused=!paused; syncLang(); }
 });
 syncLang();
-requestAnimationFrame(render);
+preload().then(()=>requestAnimationFrame(render));
 </script>
 </body>
 </html>

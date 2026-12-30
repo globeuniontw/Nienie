@@ -13,10 +13,12 @@ from PyQt6.QtCore import QPointF, Qt
 from PyQt6.QtGui import QColor, QFont, QImage, QPainter, QPixmap, QTransform
 
 import paths
+from tools.nienie3d.actions import pose
+from tools.nienie3d.clips import CLIPS, STATE_FRAMES
 
 PALETTES = ("pajama", "jk")
 STATES = ("idle", "walk", "drag", "fall", "sit", "sing", "sleep")
-SPECIAL = ("plushie", "wave", "happy")
+TIMED_ACTIONS = set(CLIPS) - set(STATES) - {"calm"}
 MIRROR_STATES = frozenset({"walk"})
 
 
@@ -211,22 +213,14 @@ class SpriteAnimator:
         for skin in PALETTES:
             base = self.sprites_root if skin == "pajama" else (self.sprites_root / skin)
             skin_map: dict[str, list[QImage]] = {}
-            for state in STATES:
-                folder = base / state
-                imgs: list[QImage] = []
-                if folder.is_dir():
-                    for png in sorted(folder.glob("*.png")):
-                        im = QImage(str(png))
-                        if not im.isNull():
-                            imgs.append(im.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied))
-                skin_map[state] = imgs
-            spec_dir = base / "special"
-            for name in SPECIAL:
-                p = spec_dir / f"{name}.png"
-                if p.is_file():
-                    im = QImage(str(p))
+            for state, paths_for_state in STATE_FRAMES.items():
+                imgs = []
+                for rel in paths_for_state:
+                    im = QImage(str(base / rel))
                     if not im.isNull():
-                        skin_map[name] = [im.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)]
+                        imgs.append(im.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied))
+                if imgs:
+                    skin_map[state] = imgs
             if not skin_map.get("idle"):
                 skin_map["idle"] = [self._fallback_blank()]
             self._images[skin] = skin_map
@@ -257,6 +251,10 @@ class SpriteAnimator:
 
     def advance(self, dt: float) -> bool:
         dt = max(0.0, float(dt))
+        if self._state in TIMED_ACTIONS:
+            prev = self._pose_key(self._state)
+            self._frame_time += dt
+            return prev != self._pose_key(self._state)
         frames = self._frames_for(self._state)
         n = len(frames)
         if n <= 1:
@@ -280,7 +278,7 @@ class SpriteAnimator:
             self._frame_index = new_idx
             return new_idx != old_idx
 
-        fps = 10.0 if self._state == "crazy" else float(self.animation_fps.get(self._state, 4.5))
+        fps = float(self.animation_fps.get(self._state, 4.5))
         if fps <= 0.0:
             return False
         self._frame_time += dt
@@ -314,15 +312,14 @@ class SpriteAnimator:
         self._pixmaps[cache_key] = (pm, scaled)
         return pm, scaled
 
+    def _pose_key(self, state: str) -> tuple[str, int]:
+        if state in TIMED_ACTIONS:
+            p = pose(state, self._frame_time)
+            return p.sprite_state, p.frame_idx
+        return state, self._frame_index
+
     def _frames_for(self, key: str) -> list[QImage]:
         skin_map = self._images.get(self.current_skin) or self._images.get("pajama") or {}
-        if key == "crazy":
-            out: list[QImage] = []
-            for k in ("drag", "fall", "idle", "happy"):
-                f = skin_map.get(k) or []
-                if f:
-                    out.append(f[-1] if k == "idle" and len(f) >= 4 else f[0])
-            return out or skin_map.get("idle", [self._fallback_blank()])
         frames = skin_map.get(key)
         if frames:
             return frames
@@ -330,16 +327,16 @@ class SpriteAnimator:
 
     def current_image(self, state_key: str, facing_right: bool, size: int, dpr: float = 1.0) -> QImage:
         self.set_state(state_key)
-        frames = self._frames_for(state_key)
-        idx = self._frame_index % len(frames)
+        state_key, frame = self._pose_key(state_key)
+        idx = frame % len(self._frames_for(state_key))
         mirror = (state_key in MIRROR_STATES) and (not facing_right)
         px_size = max(32, int(round(size * max(1.0, float(dpr)))))
         return self._base_entry(state_key, idx, mirror, px_size, dpr=dpr)[1]
 
     def current_pixmap(self, state_key: str, facing_right: bool, size: int, dpr: float = 1.0) -> QPixmap:
         self.set_state(state_key)
-        frames = self._frames_for(state_key)
-        idx = self._frame_index % len(frames)
+        state_key, frame = self._pose_key(state_key)
+        idx = frame % len(self._frames_for(state_key))
         mirror = (state_key in MIRROR_STATES) and (not facing_right)
         px_size = max(32, int(round(size * max(1.0, float(dpr)))))
         # Return 100% opaque cached QPixmap directly — zero alpha crossfade flicker or resampling shimmer.

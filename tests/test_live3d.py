@@ -27,7 +27,9 @@ class TestLive3DAndFeatures(unittest.TestCase):
         self.assertEqual(hmap.shape, (128, 128))
         self.assertEqual(hmap.dtype, np.float32)
         self.assertGreater(float(hmap.max()), 0.5)
-        self.assertEqual(float(hmap[0, 0]), 0.0)
+        self.assertGreaterEqual(float(hmap.min()), 0.0)
+        self.assertLessEqual(float(hmap.max()), 1.0)
+        self.assertGreater(float(hmap[64, 64]), float(hmap[0, 0]))
 
     def test_studio_renders_both_skins(self) -> None:
         studio = Studio(size=128, ss=1, sprites_root=ROOT / "assets" / "sprites")
@@ -69,6 +71,40 @@ class TestLive3DAndFeatures(unittest.TestCase):
             flat = np.array(Image.fromarray((flat_raw.astype(np.uint8) * 255), "L").filter(ImageFilter.MinFilter(9))) > 0
             flat_diff = float(np.abs(arr2d[flat, :3].astype(np.float32) - arr3d[flat, :3].astype(np.float32)).mean())
             self.assertLess(flat_diff, 8.0, f"Flat-area RGB diff too high: {flat_diff:.2f}")
+        finally:
+            studio.close()
+
+    def test_no_cheek_indentation_under_pitch(self) -> None:
+        studio = Studio(size=256, ss=2, sprites_root=ROOT / "assets" / "sprites")
+        try:
+            with Image.open(ROOT / "assets" / "sprites" / "idle" / "idle_03.png") as im2d:
+                arr2d = np.array(im2d.convert("RGBA"))
+            arr3d = studio.render(
+                "pajama", "calm", 2.60, size=256, ss=2, look=(0.0, 0.85, 1.0), seek=(0.0, 0.30), return_bytes=False
+            )
+
+            def jaw_y(arr: np.ndarray, x: int) -> int:
+                col = arr[70:160, x, :]
+                is_skin = (
+                    (col[:, 3] > 200)
+                    & (col[:, 0] > 215)
+                    & (col[:, 1] > 175)
+                    & (col[:, 2] > 160)
+                    & (col[:, 0].astype(np.int16) > col[:, 2].astype(np.int16) + 12)
+                )
+                ys = np.nonzero(is_skin)[0]
+                return int(ys[-1] + 70) if len(ys) else -1
+
+            c2, l2, r2 = jaw_y(arr2d, 128), jaw_y(arr2d, 104), jaw_y(arr2d, 152)
+            c3, l3, r3 = jaw_y(arr3d, 128), jaw_y(arr3d, 104), jaw_y(arr3d, 152)
+            self.assertGreater(min(c2, l2, r2, c3, l3, r3), 70)
+            drop2 = c2 - 0.5 * (l2 + r2)
+            drop3 = c3 - 0.5 * (l3 + r3)
+            self.assertLessEqual(
+                drop3 - drop2,
+                2.5,
+                f"Cheek indentation detected: 2D drop={drop2:.1f} (l={l2},c={c2},r={r2}), 3D drop={drop3:.1f} (l={l3},c={c3},r={r3})",
+            )
         finally:
             studio.close()
 

@@ -1,49 +1,55 @@
-"""Render an animated GIF preview of Nienie's classic 2D actions (docs/actions.gif)."""
+"""Render an animated GIF preview of Nienie's two outfits using the live animation engine (docs/actions.gif)."""
 from __future__ import annotations
 
 import argparse
 from pathlib import Path
 from PIL import Image, ImageDraw
 
+if __package__:
+    from .nienie3d.engine import Studio
+    from .nienie3d.clips import CLIPS
+else:
+    from nienie3d.engine import Studio
+    from nienie3d.clips import CLIPS
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def render_actions_gif(sprites_root: Path, output_path: Path) -> Path:
-    sequence = [
-        sprites_root / "idle" / "idle_01.png",
-        sprites_root / "idle" / "idle_02.png",
-        sprites_root / "special" / "wave.png",
-        sprites_root / "special" / "happy.png",
-        sprites_root / "walk" / "walk_01.png",
-        sprites_root / "walk" / "walk_02.png",
-        sprites_root / "walk" / "walk_03.png",
-        sprites_root / "sing" / "sing_01.png",
-        sprites_root / "sing" / "sing_02.png",
-        sprites_root / "special" / "plushie.png",
-        sprites_root / "jk" / "idle" / "idle_01.png",
-        sprites_root / "jk" / "special" / "wave.png",
-        sprites_root / "jk" / "sing" / "sing_01.png",
-        sprites_root / "jk" / "special" / "plushie.png",
-    ]
-    frames: list[Image.Image] = []
-    for path in sequence:
-        if not path.is_file():
-            continue
-        bg = Image.new("RGBA", (280, 280), (255, 245, 250, 255))
-        im = Image.open(path).convert("RGBA")
-        bg.alpha_composite(im, (12, 12))
-        frames.append(bg.convert("P", palette=Image.Palette.ADAPTIVE))
-    if not frames:
-        raise FileNotFoundError(f"No sprites found in {sprites_root}")
+    # Both actors use the same clock so the silhouette and expression changes are easy to compare.
+    sequence = ("wave", "heart", "dance", "crazy", "sing", "plushie", "sleep")
+    backdrop = Image.new("RGB", (544, 280), "#fff0f4")
+    draw = ImageDraw.Draw(backdrop)
+    draw.polygon([(303, 0), (544, 0), (544, 280), (241, 280)], fill="#eaf4ff")
+    for x, color in ((140, "#efcfde"), (404, "#cfdef5")):
+        draw.ellipse((x - 48, 250, x + 48, 265), fill=color)
+
+    studio = Studio(size=256, ss=2, sprites_root=sprites_root)
+    frames = []
+    try:
+        for action in sequence:
+            duration = CLIPS[action][0]
+            count = round(duration / 0.06)
+            for i in range(count):
+                frame = backdrop.copy()
+                for skin, left in (("pajama", 12), ("jk", 276)):
+                    pixels = studio.render(skin, action, duration * i / count, return_bytes=False)
+                    actor = Image.fromarray(pixels)
+                    frame.paste(actor, (left, 10), actor)
+                frames.append(frame)
+    finally:
+        studio.close()
+
+    # A shared palette avoids flickering colors on still areas of the face and background.
+    samples = frames[::12]
+    swatch = Image.new("RGB", (544, len(samples) * 280))
+    for i, frame in enumerate(samples):
+        swatch.paste(frame, (0, 280 * i))
+    palette = swatch.quantize(colors=256)
+    indexed = [frame.quantize(palette=palette, dither=Image.Dither.NONE) for frame in frames]
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    frames[0].save(
-        output_path,
-        save_all=True,
-        append_images=frames[1:],
-        duration=260,
-        loop=0,
-        optimize=True,
-    )
+    indexed[0].save(output_path, save_all=True, append_images=indexed[1:], duration=60,
+                    loop=0, optimize=False, disposal=1)
     return output_path
 
 

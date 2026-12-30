@@ -22,28 +22,36 @@ void main() {
         float wing = max(1.0 - smoothstep(0.82, 1.02, upper), 1.0 - smoothstep(0.80, 1.02, lower));
         float body = 1.0 - smoothstep(0.06, 0.12, length(vec2(p.x * 1.4, p.y * 0.55)));
         vec3 wcol = mix(vec3(1.0, 0.72, 0.88), vec3(0.62, 0.88, 1.0), clamp(bp.y + 0.4, 0.0, 1.0));
-        wcol += 0.25 * smoothstep(0.4, 0.9, wing);
+        wcol = mix(vec3(0.57, 0.32, 0.68), wcol, smoothstep(0.26, 0.85, wing));
+        wcol += 0.28 * (1.0 - smoothstep(0.07, 0.12, length(bp - vec2(0.62, 0.35))));
         vec3 bcol = vec3(0.36, 0.22, 0.42);
         float a = max(wing * 0.92, body);
         vec3 col = mix(wcol, bcol, body);
         outc = vec4(col, a);
     } else if (kind == 2) {
         // Soft 3D glossy heart
-        vec2 hp = p * vec2(1.25, 1.25);
+        vec2 hp = p * (1.30 + 0.10 * sin(phase));
         hp.y -= 0.10;
         float x = hp.x;
         float y = hp.y;
-        float f = pow(x * x + y * y - 0.55, 3.0) - x * x * y * y * y * 1.65;
-        float m = 1.0 - smoothstep(-0.04, 0.04, f);
+        // Distance to the two lobes and rounded point, with a stable edge at every size.
+        vec2 h = vec2(abs(x), y + 0.69) / 1.66;
+        float d;
+        if (h.y + h.x > 1.0) {
+            d = length(h - vec2(0.25, 0.75)) - 0.353553;
+        } else {
+            d = min(length(h - vec2(0, 1)), length(h - 0.5 * max(h.x+h.y, 0.0))) * sign(h.x - h.y);
+        }
+        float m = 1.0 - smoothstep(-0.022, 0.018, d);
         float shine = exp(-dot((hp - vec2(-0.26, 0.30)) / vec2(0.22, 0.18), (hp - vec2(-0.26, 0.30)) / vec2(0.22, 0.18)));
         vec3 col = mix(vec3(0.98, 0.36, 0.58), vec3(1.0, 0.78, 0.88), clamp(hp.y + 0.6, 0.0, 1.0) * 0.65);
-        col += vec3(0.35) * shine;
+        col = mix(col + vec3(0.35) * shine, vec3(0.92, 0.22, 0.48), smoothstep(-0.052, 0.0, d));
         outc = vec4(col, m);
     } else if (kind == 3) {
         // 4-point glowing star sparkle
-        float c = cos(phase * 0.35), s = sin(phase * 0.35);
+        float c = cos(phase), s = sin(phase);
         vec2 sp = mat2(c, -s, s, c) * p;
-        float star = 1.0 - smoothstep(0.16, 0.28, pow(abs(sp.x), 0.55) + pow(abs(sp.y), 0.55));
+        float star = 1.0 - smoothstep(0.72, 0.85, pow(abs(sp.x), 0.55) + pow(abs(sp.y), 0.55));
         float glow = exp(-dot(p, p) * 5.0) * 0.45;
         vec3 col = mix(vec3(1.0, 0.86, 0.46), vec3(1.0, 0.72, 0.92), 0.5 + 0.5 * sin(phase));
         outc = vec4(col, clamp(star + glow, 0.0, 1.0));

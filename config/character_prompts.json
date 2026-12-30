@@ -1,17 +1,17 @@
 {
-  "{CHARACTER_APPEARANCE}": "2-head-tall chibi silver-white catgirl VTuber 捏捏yoo with purple-pink star-highlight eyes, fluffy white cat ears, twin-tail drill curls, and fluffy white cat tail",
-  "instructions": "預設使用 character_config.json 的兩套造型標籤（pajama 豬鼻睡衣小貓、jk 水手服 JK 小貓）。請使用純綠背景 #00FF00 生成，避免白底去背吃到白髮與白衣。",
-  "positive": "chibi, 2-head-tall proportion, shimeji desktop pet style, cute anime VTuber catgirl, {CHARACTER_APPEARANCE}, full body, simple clean bold dark anime lineart, flat cel shading, vibrant colors, game sprite asset, sticker style, isolated on flat solid uniform pure chroma-key green background #00FF00, no drop shadow, no grid lines, centered, entire body and feet strictly inside frame",
+  "{CHARACTER_APPEARANCE}": "2-head-tall chibi silver-white catgirl VTuber 捏捏yoo with purple-pink star-highlight eyes, fluffy white cat ears, straight long twin-tails for jk, spiral twin-tails for pajama, and fluffy white cat tail",
+  "instructions": "預設使用 character_config.json 的兩套造型標籤（pajama 豬鼻睡衣小貓、jk 水手服 JK 小貓）。水手服是直髮，睡衣才是螺旋捲。請用透明背景，依 tools/nienie3d/clips.py 的 SHEETS 排列。",
+  "positive": "chibi, 2-head-tall proportion, shimeji desktop pet style, cute anime VTuber catgirl, {CHARACTER_APPEARANCE}, full body, simple clean bold dark anime lineart, flat cel shading, vibrant colors, game sprite asset, sticker style, isolated on transparent background, no drop shadow, no grid lines, centered, entire body and feet strictly inside frame",
   "negative": "white background, complex background, gradient background, shadow on floor, grid lines, text, watermark, labels, cropped, cut off feet, tall body, realistic, 3d render, blurry, thin messy lines, speech bubble, overlapping characters",
   "actions": {
     "idle": "standing straight facing front, arms relaxed at sides, sweet smile, looking at viewer",
     "walk": "three-quarter side view facing right, cute chibi walking cycle pose, stepping forward cheerfully",
     "drag": "dangling in mid-air, lifted up from the top of collar, arms and legs flailing helplessly, cute panicked expression",
     "fall": "falling downward through the air, hair and skirt floating upward, arms raised trying to balance",
-    "sit": "sitting flat on the ground facing front, legs stretched out slightly, relaxed happy smile",
+    "sit": "seiza kneeling, hands in lap, feet tucked behind knees, relaxed happy smile",
     "sing": "holding a cute microphone with both hands near mouth, happily singing",
     "sleep": "curled up sleeping peacefully on the floor, eyes closed, tranquil expression",
-    "all_in_one_sheet": "4 columns by 3 rows chibi sprite sheet on solid pure chroma green #00FF00 background with wide spacing, no overlapping, no grid lines, no text"
+    "all_in_one_sheet": "3 columns by 3 rows chibi sprite sheet on transparent background with wide spacing, no overlapping, no grid lines, no text"
   },
   "frames": {
     "idle": 4,
@@ -19,6 +19,10 @@
     "drag": 3,
     "fall": 2,
     "sit": 2,
+    "lounge": 2,
+    "wave": 3,
+    "dance": 3,
+    "crazy": 3,
     "sing": 4,
     "sleep": 2
   },
@@ -27,13 +31,16 @@
     "walk": ["right foot forward", "passing pose weight right", "left foot forward", "passing pose weight left"],
     "drag": ["startled dangling", "teary-eyed surprised", "kicking feet playfully"],
     "fall": ["hair floating up", "twin-tails floating high, surprised O mouth"],
-    "sit": ["open eyes smiling", "closed eyes smiling, toes up"],
+    "sit": ["open eyes smiling", "closed eyes smiling, hands in lap"],
     "sing": ["eyes closed singing", "tilted left open eyes", "tilted right closed eyes", "playful wink"],
     "sleep": ["peaceful curled up", "gentle exhale with sleep bubble"]
   },
   "special": {
     "wave": "standing with one hand raised and waving hello happily",
     "happy": "cupping both cheeks smiling with happy ^ ^ eyes",
+    "heart": "both hands making a heart, winking",
+    "stretch": "arms up, yawning",
+    "shy": "blushing and hiding behind both hands",
     "plushie": "sitting happily hugging her cute flat gray-and-white big tuna (大鮪魚) plushie"
   }
 }

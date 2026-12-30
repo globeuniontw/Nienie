@@ -24,44 +24,30 @@ def _load_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
 
 
 def render_showcase_banner(sprites_root: Path, output_path: Path) -> Path:
-    w, h = 980, 420
-    canvas = Image.new("RGBA", (w, h), (255, 244, 250, 255))
+    w, h = 1360, 506
+    canvas = Image.new("RGBA", (w, h), "#FFF0F4")
     draw = ImageDraw.Draw(canvas)
-
-    # Soft dreamy pink-to-lavender-to-sky gradient
-    for y in range(h):
-        t = y / max(1, h - 1)
-        r = int(255 * (1 - t) + 236 * t)
-        g = int(241 * (1 - t) + 235 * t)
-        b = int(248 * (1 - t) + 255 * t)
-        draw.line((0, y, w, y), fill=(r, g, b, 255))
-
-    # Decorative soft circles
-    glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    gd = ImageDraw.Draw(glow)
-    gd.ellipse((60, 40, 400, 380), fill=(255, 198, 222, 90))
-    gd.ellipse((580, 40, 920, 380), fill=(186, 226, 255, 95))
-    glow = glow.filter(ImageFilter.GaussianBlur(28))
-    canvas.alpha_composite(glow)
-
-    draw = ImageDraw.Draw(canvas)
-    title_font = _load_font(28)
-    sub_font = _load_font(16)
-    draw.text((w // 2, 28), "捏捏yoo · 桌面小猫双造型", fill=(94, 52, 114, 255), font=title_font, anchor="mm")
-
-    entries = [
-        ("pajama", sprites_root / "idle" / "idle_01.png", sprites_root / "special" / "plushie.png", "猪鼻睡衣小猫", 260, (214, 84, 128, 255)),
-        ("jk", sprites_root / "jk" / "idle" / "idle_01.png", sprites_root / "jk" / "special" / "plushie.png", "水手服 JK 小猫", 720, (74, 134, 206, 255)),
-    ]
-    for _key, main_png, side_png, label, cx, col in entries:
-        if main_png.is_file():
-            im = Image.open(main_png).convert("RGBA").resize((240, 240), Image.Resampling.LANCZOS)
-            canvas.alpha_composite(im, (cx - 170, 90))
-        if side_png.is_file():
-            im2 = Image.open(side_png).convert("RGBA").resize((190, 190), Image.Resampling.LANCZOS)
-            canvas.alpha_composite(im2, (cx + 15, 136))
-        draw.rounded_rectangle((cx - 95, 344, cx + 95, 384), radius=20, fill=(255, 255, 255, 220), outline=col, width=2)
-        draw.text((cx, 364), label, fill=col, font=sub_font, anchor="mm")
+    draw.polygon([(734, 0), (w, 0), (w, h), (626, h)], fill="#EAF4FF")
+    title, label = _load_font(35), _load_font(21)
+    draw.text((w // 2, 47), "捏捏yoo", fill="#472D50", font=title, anchor="mm")
+    hd = sprites_root / "hd"
+    root = hd if (hd / "idle/idle_01.png").is_file() else sprites_root
+    for base, x, accent, ink, name, pose in (
+        (root, 340, "#F8C9DA", "#9C375C", "豬鼻睡衣小貓", "special/plushie.png"),
+        (root / "jk", 1020, "#C2DCF9", "#365F9B", "水手服小貓", "special/heart.png"),
+    ):
+        draw.text((x, 455), name, font=label, anchor="mm", fill=ink)
+        for dx in (-1, 1):
+            cx = x + dx * 112
+            draw.line((cx - 24, 455, cx + 24, 455), fill=accent, width=3)
+        for rel, center, size in (("idle/idle_01.png", x - 124, 365), (pose, x + 155, 262)):
+            with Image.open(base / rel) as raw:
+                actor = raw.convert("RGBA").resize((size, size), Image.Resampling.LANCZOS)
+            foot = 408
+            shadow = Image.new("RGBA", canvas.size, accent + "00")
+            ImageDraw.Draw(shadow).ellipse((center - 68, foot - 9, center + 68, foot + 9), fill=accent)
+            canvas.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(5)))
+            canvas.alpha_composite(actor, (center - size // 2, foot - round(size * 249 / 256)))
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     canvas.convert("RGB").save(output_path, "PNG")

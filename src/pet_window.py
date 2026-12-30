@@ -247,6 +247,15 @@ class PetWindow(QWidget):
         if lines:
             self.say(self.rng.choice(lines))
 
+    def action_sit(self) -> None:
+        self._special_action = None
+        self.fsm.force_action(PetState.SIT, time.monotonic())
+        self.say(self.config.t("乖乖跪坐休息一下 yoo～", "乖乖跪坐休息一下 yoo～"))
+
+    def action_lounge(self) -> None:
+        self.fsm.force_action(PetState.SIT, time.monotonic())
+        self.play_special("lounge", 7.2)
+
     def action_crazy(self) -> None:
         self._special_action = None
         self.fsm.force_action(PetState.CRAZY, time.monotonic())
@@ -491,11 +500,7 @@ class PetWindow(QWidget):
         if img is None:
             now = time.monotonic()
             act = self._effective_action(now)
-            anim_key = (
-                "happy"
-                if act in ("heart", "shy", "happy")
-                else ("wave" if act in ("wave", "butterfly", "dance", "stretch") else self.fsm.state.animation_key)
-            )
+            anim_key = "idle" if act == "calm" else act
             dpr = self.devicePixelRatioF() or 1.0
             img = self.animator.current_image(anim_key, self.fsm.facing_right, self.width(), dpr=dpr)
         if img is None or img.isNull():
@@ -683,11 +688,7 @@ class PetWindow(QWidget):
             self.motion.advance(act, dt, target=(vt[0], vt[1]), view_target=vt)
             self.update()
         else:
-            anim_key = (
-                "happy"
-                if act in ("heart", "shy", "happy")
-                else ("wave" if act in ("wave", "butterfly", "dance", "stretch") else self.fsm.state.animation_key)
-            )
+            anim_key = "idle" if act == "calm" else act
             self.animator.set_state(anim_key)
             frame_changed = self.animator.advance(dt)
             new_breath = int(round(0.5 * (1.0 - math.cos(now * 2.2)))) if self.fsm.state == PetState.IDLE else 0
@@ -708,7 +709,7 @@ class PetWindow(QWidget):
             self.motion.set_skin(self.animator.current_skin)
             pm = self.motion.current_pixmap(self.width(), dpr=dpr, facing_right=self.fsm.facing_right)
         if pm is None:
-            anim_key = "happy" if act in ("heart", "shy", "happy") else ("wave" if act in ("wave", "butterfly", "dance", "stretch") else self.fsm.state.animation_key)
+            anim_key = "idle" if act == "calm" else act
             pm = self.animator.current_pixmap(anim_key, self.fsm.facing_right, self.width(), dpr=dpr)
             p.drawPixmap(0, -self._breath, pm)
         else:
@@ -828,14 +829,14 @@ class PetWindow(QWidget):
             self._gain_affection(1)
             return
         # Tail (lower right)
-        if nx > 0.68 and ny > 0.60:
+        if nx > 0.65 and ny > 0.73:
             self.motion.trigger_tail_flick()
             self.particles.spawn_burst("crazy", x=nx, y=ny, skin=self.animator.current_skin, count=4)
             self.say(self.rng.choice(self.config.tail_lines()))
             self._gain_affection(1)
             return
         # Twin-tails / side hair
-        if 0.28 <= ny <= 0.68 and (nx < 0.26 or nx > 0.74):
+        if 0.28 <= ny <= 0.73 and (nx < 0.31 or nx > 0.69):
             self.motion.trigger_hair_sway(-1.0 if nx < 0.5 else 1.0)
             self.particles.spawn_burst("skin", x=nx, y=ny, skin=self.animator.current_skin, count=4)
             self.say(self.config.hair_line(self.animator.current_skin))

@@ -9,24 +9,11 @@ import numpy as np
 from PIL import Image
 
 from . import actions
-from .clips import STYLES
-from .relief import build_relief_map
+from .clips import STATE_FRAMES, STYLES
+from .relief import build_relief_map, build_thickness_map
 
 HERE = Path(__file__).resolve().parent
 ASSETS = HERE.parents[1] / "assets"
-
-STATE_FRAMES: dict[str, tuple[str, ...]] = {
-    "idle": ("idle/idle_01.png", "idle/idle_02.png", "idle/idle_03.png", "idle/idle_04.png"),
-    "walk": ("walk/walk_01.png", "walk/walk_02.png", "walk/walk_03.png", "walk/walk_04.png"),
-    "drag": ("drag/drag_01.png", "drag/drag_02.png", "drag/drag_03.png"),
-    "fall": ("fall/fall_01.png", "fall/fall_02.png"),
-    "sit": ("sit/sit_01.png", "sit/sit_02.png"),
-    "sing": ("sing/sing_01.png", "sing/sing_02.png", "sing/sing_03.png", "sing/sing_04.png"),
-    "sleep": ("sleep/sleep_01.png", "sleep/sleep_02.png"),
-    "special:wave": ("special/wave.png",),
-    "special:happy": ("special/happy.png",),
-    "special:plushie": ("special/plushie.png",),
-}
 
 
 def _grid_mesh(res: int = 48) -> tuple[np.ndarray, np.ndarray]:
@@ -58,14 +45,14 @@ class Studio:
         self.prop_prog = c.program(vertex_shader=full_vert, fragment_shader=prop_frag)
         self.resolve_prog = c.program(vertex_shader=full_vert, fragment_shader=resolve_frag)
 
-        verts, indices = _grid_mesh(48)
+        verts, indices = _grid_mesh(64)
         vbo = c.buffer(verts.tobytes())
         ibo = c.buffer(indices.tobytes())
         self.vao = c.vertex_array(self.prog, [(vbo, "2f", "a_uv")], index_buffer=ibo)
         self.prop_vao = c.vertex_array(self.prop_prog, [])
         self.resolve_vao = c.vertex_array(self.resolve_prog, [])
 
-        self._textures: dict[tuple[str, str, int], tuple[gl.Texture, gl.Texture]] = {}
+        self._textures: dict[tuple[str, str, int, bool], tuple[gl.Texture, gl.Texture]] = {}
         self.size = 0
         self.ss = 0
         self.fbo_hi = None
@@ -101,13 +88,18 @@ class Studio:
             skin = "pajama"
         frames = STATE_FRAMES.get(state, STATE_FRAMES["idle"])
         fi = int(idx) % len(frames)
-        key = (skin, state, fi)
+        hd = self.size > 256
+        key = (skin, state, fi, hd)
         cached = self._textures.get(key)
         if cached is not None:
             return cached
 
         base = self.sprites_root if skin == "pajama" else (self.sprites_root / skin)
         path = base / frames[fi]
+        if hd:
+            master = self.sprites_root / "hd" / path.relative_to(self.sprites_root)
+            if master.is_file():
+                path = master
         if not path.is_file():
             path = base / "idle" / "idle_01.png"
         if not path.is_file():
@@ -119,11 +111,14 @@ class Studio:
 
         c = self.ctx
         tex = c.texture(rgba.size, 4, rgba.tobytes())
+        tex.repeat_x = tex.repeat_y = False
         tex.build_mipmaps()
         tex.filter = (gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR)
 
         relief = build_relief_map(rgba, size=128)
-        dtex = c.texture((128, 128), 1, relief.tobytes(), dtype="f4")
+        thick = build_thickness_map(rgba, size=128)
+        rg = np.stack([relief, thick], axis=-1).astype("<f4")
+        dtex = c.texture((128, 128), 2, rg.tobytes(), dtype="f4")
         dtex.filter = (gl.LINEAR, gl.LINEAR)
         dtex.repeat_x = False
         dtex.repeat_y = False
@@ -177,10 +172,13 @@ class Studio:
         self.prog["spriteTexNext"].value = 2
         self.prog["depthMapNext"].value = 3
         self.prog["frameBlend"].value = blend
-        self.prog["look"].value = (float(look[0]), float(look[1]), float(look[2]))
+        # The wide flying pigtails need extra margin when viewed diagonally.
+        margin = 0.045 * min(1.0, abs(look[0]) + abs(look[1])) if action == "crazy" else 0.0
+        self.prog["look"].value = (float(look[0]), float(look[1]), float(look[2]) - margin)
         self.prog["deform1"].value = (p.bob_y, p.shift_x, p.head_tilt + tilt_add, p.lean)
         self.prog["deform2"].value = (p.squash_x, p.squash_y, p.breath, p.hair_sway + hair_add * 0.04)
-        self.prog["deform3"].value = (p.ear_wiggle + ear_add * 0.45, p.tail_wag + tail_add * 0.4, p.shake_x, p.shake_y)
+        tail = p.tail_wag + tail_add * 0.4 if action not in ("walk", "sit", "lounge", "sleep", "plushie", "crazy", "dance") else 0.0
+        self.prog["deform3"].value = (p.ear_wiggle + ear_add * 0.45, tail, p.shake_x, p.shake_y)
         self.prog["extra"].value = (
             p.head_yaw + seek[0] * 0.65,
             p.head_pitch + seek[1] * 0.45,
@@ -190,9 +188,9 @@ class Studio:
         self.prog["aspect"].value = 1.0
         self.prog["tint"].value = (p.tint_r, p.tint_g, p.tint_b)
 
-        # Pass 1: Rear volumetric thickness shell (adds solid 3D side-view body/hair depth)
-        self.prog["zScale"].value = 0.24
-        self.prog["zBias"].value = -0.14
+        # Pass 1: Rear volumetric thickness shell (identical zScale stitches edge seam where thick == 0)
+        self.prog["zScale"].value = 0.36
+        self.prog["zBias"].value = -0.18
         self.prog["layerShade"].value = 0.94
         self.vao.render()
 
@@ -208,8 +206,8 @@ class Studio:
             c.enable(gl.BLEND)
             c.blend_func = (gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
             hi = float(self.size * self.ss)
-            px = (0.5 + p.prop_x * 0.44 + look[0] * 0.06) * hi
-            py = (0.5 + p.prop_y * 0.44 + look[1] * 0.05) * hi
+            px = (0.5 + p.prop_x * 0.44 + look[0] * 0.025) * hi
+            py = (0.5 + p.prop_y * 0.44 + look[1] * 0.025) * hi
             psize = hi * (0.105 if p.prop_kind == 1 else 0.088)
             self.prop_prog["center"].value = (px, py)
             self.prop_prog["size"].value = psize
