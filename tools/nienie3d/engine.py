@@ -152,6 +152,12 @@ class Studio:
         c = self.ctx
         p = actions.pose(action, elapsed)
         tex, dtex = self._get_sprite_pair(skin, p.sprite_state, p.frame_idx)
+        if p.frame_blend > 0.001 and p.next_frame_idx != p.frame_idx:
+            tex_n, dtex_n = self._get_sprite_pair(skin, p.sprite_state, p.next_frame_idx)
+            blend = float(p.frame_blend)
+        else:
+            tex_n, dtex_n = tex, dtex
+            blend = 0.0
 
         pet, tilt_add, ear_add, hair_add = touch
         land_squash = posture_add[2]
@@ -164,8 +170,13 @@ class Studio:
 
         tex.use(0)
         dtex.use(1)
+        tex_n.use(2)
+        dtex_n.use(3)
         self.prog["spriteTex"].value = 0
         self.prog["depthMap"].value = 1
+        self.prog["spriteTexNext"].value = 2
+        self.prog["depthMapNext"].value = 3
+        self.prog["frameBlend"].value = blend
         self.prog["look"].value = (float(look[0]), float(look[1]), float(look[2]))
         self.prog["deform1"].value = (p.bob_y, p.shift_x, p.head_tilt + tilt_add, p.lean)
         self.prog["deform2"].value = (p.squash_x, p.squash_y, p.breath, p.hair_sway + hair_add * 0.04)
@@ -179,6 +190,16 @@ class Studio:
         self.prog["aspect"].value = 1.0
         self.prog["tint"].value = (p.tint_r, p.tint_g, p.tint_b)
 
+        # Pass 1: Rear volumetric thickness shell (adds solid 3D side-view body/hair depth)
+        self.prog["zScale"].value = 0.24
+        self.prog["zBias"].value = -0.14
+        self.prog["layerShade"].value = 0.94
+        self.vao.render()
+
+        # Pass 2: Foreground plump relief mesh (1:1 crisp original artwork on front)
+        self.prog["zScale"].value = 0.36
+        self.prog["zBias"].value = 0.0
+        self.prog["layerShade"].value = 1.0
         self.vao.render()
 
         # Render optional 3D floating prop overlay (butterfly / heart / sparkle / crazy star / sleep bubble)

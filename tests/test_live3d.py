@@ -61,9 +61,12 @@ class TestLive3DAndFeatures(unittest.TestCase):
             channel_shift = float(np.abs(mean_rgb_2d - mean_rgb_3d).max())
             self.assertLess(channel_shift, 4.0, f"Color shift too high: 2D={mean_rgb_2d} 3D={mean_rgb_3d}")
 
+            from PIL import ImageFilter
             gy = np.abs(np.diff(arr2d[:, :, :3].astype(np.float32), axis=0, prepend=arr2d[:1, :, :3])).mean(axis=2)
             gx = np.abs(np.diff(arr2d[:, :, :3].astype(np.float32), axis=1, prepend=arr2d[:, :1, :3])).mean(axis=2)
-            flat = mask & (gx < 4.0) & (gy < 4.0)
+            flat_raw = mask & (gx < 4.0) & (gy < 4.0)
+            # Erode 4px away from outlines so slight 3D dome curvature isn't misread as color shift.
+            flat = np.array(Image.fromarray((flat_raw.astype(np.uint8) * 255), "L").filter(ImageFilter.MinFilter(9))) > 0
             flat_diff = float(np.abs(arr2d[flat, :3].astype(np.float32) - arr3d[flat, :3].astype(np.float32)).mean())
             self.assertLess(flat_diff, 8.0, f"Flat-area RGB diff too high: {flat_diff:.2f}")
         finally:

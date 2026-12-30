@@ -250,22 +250,43 @@ class SpriteAnimator:
             self._state = state_key
             self._frame_time = 0.0
             self._frame_index = 0
+            self._frame_frac = 0.0
 
     def advance(self, dt: float) -> None:
+        dt = max(0.0, float(dt))
+        self._elapsed = getattr(self, "_elapsed", 0.0) + dt
         if self._state == "crazy":
             fps = 10.0
             frames = self._frames_for("crazy")
         else:
-            fps = float(self.animation_fps.get(self._state, 3.0))
+            fps = float(self.animation_fps.get(self._state, 4.5))
             frames = self._frames_for(self._state)
         if len(frames) <= 1 or fps <= 0.0:
+            self._frame_frac = 0.0
             return
-        self._frame_time += max(0.0, float(dt))
+        self._frame_time += dt
         period = 1.0 / fps
         if self._frame_time >= period:
             steps = int(self._frame_time // period)
             self._frame_time -= steps * period
             self._frame_index = (self._frame_index + steps) % len(frames)
+        self._frame_frac = max(0.0, min(1.0, self._frame_time / period))
+
+    def _base_pixmap(self, state_key: str, idx: int, mirror: bool, px_size: int) -> QPixmap:
+        cache_key = (self.current_skin, state_key, idx, mirror, px_size)
+        cached = self._pixmaps.get(cache_key)
+        if cached is not None:
+            return cached
+        frames = self._frames_for(state_key)
+        img = frames[idx % len(frames)]
+        if mirror:
+            img = mirror_image(img)
+        scaled = img.scaled(px_size, px_size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        pm = QPixmap.fromImage(scaled)
+        if len(self._pixmaps) > 256:
+            self._pixmaps.clear()
+        self._pixmaps[cache_key] = pm
+        return pm
 
     def _frames_for(self, key: str) -> list[QImage]:
         skin_map = self._images.get(self.current_skin) or self._images.get("pajama") or {}
@@ -284,21 +305,62 @@ class SpriteAnimator:
     def current_pixmap(self, state_key: str, facing_right: bool, size: int, dpr: float = 1.0) -> QPixmap:
         self.set_state(state_key)
         frames = self._frames_for(state_key)
-        idx = self._frame_index % len(frames)
+        n = len(frames)
+        idx = self._frame_index % n
+        nxt = (idx + 1) % n
         mirror = (state_key in MIRROR_STATES) and (not facing_right)
         px_size = max(32, int(round(size * max(1.0, float(dpr)))))
-        cache_key = (self.current_skin, state_key, idx, mirror, px_size, int(round(dpr * 100)))
-        cached = self._pixmaps.get(cache_key)
-        if cached is not None:
-            return cached
+        pm0 = self._base_pixmap(state_key, idx, mirror, px_size)
 
-        img = frames[idx]
-        if mirror:
-            img = mirror_image(img)
-        scaled = img.scaled(px_size, px_size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-        pm = QPixmap.fromImage(scaled)
-        pm.setDevicePixelRatio(max(1.0, float(dpr)))
-        if len(self._pixmaps) > 256:
-            self._pixmaps.clear()
-        self._pixmaps[cache_key] = pm
-        return pm
+        # Smooth 60fps continuous motion + subtle frame crossfade during last 26% of each frame
+        t = getattr(self, "_elapsed", 0.0)
+        frac = getattr(self, "_frame_frac", 0.0)
+        blend = 0.0
+        if n > 1 and frac > 0.74:
+            u = (frac - 0.74) / 0.26
+            blend = u * u * (3.0 - 2.0 * u)
+
+        bob_y = 0.0
+        shift_x = 0.0
+        rot_deg = 0.0
+        sx = 1.0
+        sy = 1.0
+        if state_key == "walk":
+            bob_y = -0.024 * px_size * abs(math.sin(t * 10.5))
+            rot_deg = 2.0 * math.sin(t * 5.25)
+        elif state_key in ("idle", "sit", "plushie"):
+            sy = 1.0 + 0.012 * math.sin(t * 2.4)
+            sx = 1.0 / sy
+        elif state_key in ("sing", "dance"):
+            bob_y = -0.022 * px_size * abs(math.sin(t * 7.0))
+            rot_deg = 2.6 * math.sin(t * 3.5)
+        elif state_key == "drag":
+            rot_deg = 4.0 * math.sin(t * 5.5)
+        elif state_key == "sleep":
+            sy = 1.0 + 0.016 * math.sin(t * 1.6)
+            sx = 1.0 / sy
+        elif state_key == "crazy":
+            bob_y = -0.030 * px_size * abs(math.sin(t * 16.0))
+            shift_x = 0.012 * px_size * math.sin(t * 28.0)
+            rot_deg = 4.2 * math.sin(t * 14.0)
+
+        out = QPixmap(px_size, px_size)
+        out.fill(Qt.GlobalColor.transparent)
+        p = QPainter(out)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        p.translate(px_size * 0.5 + shift_x, px_size + bob_y)
+        p.rotate(rot_deg)
+        p.scale(sx, sy)
+        p.translate(-px_size * 0.5, -px_size)
+        if blend > 0.005:
+            pm1 = self._base_pixmap(state_key, nxt, mirror, px_size)
+            p.setOpacity(1.0 - blend)
+            p.drawPixmap(0, 0, pm0)
+            p.setOpacity(blend)
+            p.drawPixmap(0, 0, pm1)
+        else:
+            p.drawPixmap(0, 0, pm0)
+        p.end()
+        out.setDevicePixelRatio(max(1.0, float(dpr)))
+        return out

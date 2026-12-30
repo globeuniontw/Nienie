@@ -12,10 +12,24 @@ def _smoothstep(t: float) -> float:
     return x * x * (3.0 - 2.0 * x)
 
 
+def _cycle_frame(phase: float, count: int, blend_window: float = 0.28) -> tuple[int, int, float]:
+    """Return (cur_idx, next_idx, smooth_blend) for silky frame interpolation."""
+    if count <= 1:
+        return 0, 0, 0.0
+    pos = phase % count
+    idx = int(pos)
+    frac = pos - idx
+    start = max(0.0, 1.0 - blend_window)
+    blend = _smoothstep((frac - start) / max(1e-4, blend_window)) if frac > start else 0.0
+    return idx, (idx + 1) % count, blend
+
+
 @dataclass
 class PoseParams:
     sprite_state: str
     frame_idx: int
+    next_frame_idx: int = 0
+    frame_blend: float = 0.0
     bob_y: float = 0.0          # vertical shift (fraction of height, +up)
     shift_x: float = 0.0        # horizontal shift (+right)
     head_tilt: float = 0.0      # roll angle in radians
@@ -56,11 +70,15 @@ def pose(action: str, elapsed: float) -> PoseParams:
         p.head_tilt = 0.025 * math.sin(u * tau * 0.5)
         p.hair_sway = 0.020 * math.sin(u * tau - 0.6)
         p.tail_wag = 0.35 * math.sin(u * tau * 1.5)
-        # Blink around u = 0.45..0.52 and playful deadpan tilt near end of second cycle
-        if 0.44 < u < 0.52:
-            p.frame_idx = 1
-        elif 0.78 < u < 0.90:
-            p.frame_idx = 2
+        # Smooth blink around u = 0.44..0.54 and gentle fang tilt around u = 0.78..0.92
+        if 0.44 < u < 0.54:
+            p.frame_idx = 0
+            p.next_frame_idx = 1
+            p.frame_blend = math.sin(((u - 0.44) / 0.10) * math.pi)
+        elif 0.78 < u < 0.92:
+            p.frame_idx = 0
+            p.next_frame_idx = 2
+            p.frame_blend = math.sin(((u - 0.78) / 0.14) * math.pi)
         else:
             p.frame_idx = 0
 
@@ -122,7 +140,7 @@ def pose(action: str, elapsed: float) -> PoseParams:
 
     elif action == "walk":
         p.sprite_state = "walk"
-        p.frame_idx = int((u * 4.0) % 4)
+        p.frame_idx, p.next_frame_idx, p.frame_blend = _cycle_frame(u * 4.0, 4, 0.30)
         stride = math.sin(u * tau * 2.0)
         p.bob_y = 0.034 * abs(stride)
         p.lean = 0.045 * math.cos(u * tau * 2.0)
@@ -134,7 +152,7 @@ def pose(action: str, elapsed: float) -> PoseParams:
 
     elif action == "drag":
         p.sprite_state = "drag"
-        p.frame_idx = int((u * 3.0) % 3)
+        p.frame_idx, p.next_frame_idx, p.frame_blend = _cycle_frame(u * 3.0, 3, 0.30)
         p.lean = 0.11 * math.sin(u * tau * 2.0)
         p.head_tilt = 0.09 * math.sin(u * tau * 2.0 - 0.4)
         p.hair_sway = 0.12 * math.sin(u * tau * 3.0)
@@ -144,7 +162,7 @@ def pose(action: str, elapsed: float) -> PoseParams:
 
     elif action == "fall":
         p.sprite_state = "fall"
-        p.frame_idx = 0 if u < 0.5 else 1
+        p.frame_idx, p.next_frame_idx, p.frame_blend = _cycle_frame(u * 2.0, 2, 0.30)
         p.squash_y = 1.06 + 0.02 * math.sin(u * tau * 4.0)
         p.squash_x = 0.94
         p.hair_sway = 0.11 * math.sin(u * tau * 5.0)
@@ -152,7 +170,12 @@ def pose(action: str, elapsed: float) -> PoseParams:
 
     elif action == "sit":
         p.sprite_state = "sit"
-        p.frame_idx = 1 if (0.55 < u < 0.82) else 0
+        if 0.55 < u < 0.85:
+            p.frame_idx = 0
+            p.next_frame_idx = 1
+            p.frame_blend = math.sin(((u - 0.55) / 0.30) * math.pi)
+        else:
+            p.frame_idx = 0
         p.breath = 0.5 + 0.5 * math.sin(u * tau)
         p.bob_y = 0.005 * math.sin(u * tau)
         p.head_tilt = 0.035 * math.sin(u * tau * 0.5)
@@ -160,7 +183,7 @@ def pose(action: str, elapsed: float) -> PoseParams:
 
     elif action == "sing":
         p.sprite_state = "sing"
-        p.frame_idx = int((u * 4.0) % 4)
+        p.frame_idx, p.next_frame_idx, p.frame_blend = _cycle_frame(u * 4.0, 4, 0.32)
         beat = math.sin(u * tau * 2.0)
         p.bob_y = 0.026 * abs(beat)
         p.head_tilt = 0.08 * math.sin(u * tau)
@@ -176,7 +199,9 @@ def pose(action: str, elapsed: float) -> PoseParams:
 
     elif action == "sleep":
         p.sprite_state = "sleep"
-        p.frame_idx = 1 if (0.45 < u < 0.95) else 0
+        p.frame_idx = 0
+        p.next_frame_idx = 1
+        p.frame_blend = 0.5 - 0.5 * math.cos(u * tau)
         breathe = math.sin(u * tau)
         p.breath = 0.5 + 0.5 * breathe
         p.squash_y = 1.0 + 0.022 * breathe

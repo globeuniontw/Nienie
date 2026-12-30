@@ -30,7 +30,7 @@ def bake_all(sprites_root: Path | None = None, out_dir: Path | None = None, size
                         arr = studio.render(skin, action, t, size=size, ss=2, return_bytes=False)
                         im = Image.fromarray(arr, "RGBA")
                         buf = io.BytesIO()
-                        im.save(buf, format="WEBP", quality=82, method=4)
+                        im.save(buf, format="WEBP", quality=76, method=4)
                         zf.writestr(f"{action}/{i:03d}.webp", buf.getvalue())
             written.append(dest)
             print(f"Baked {dest} ({dest.stat().st_size} bytes)")

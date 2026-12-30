@@ -63,8 +63,11 @@ def build() -> Path:
         "walk": "walk/walk_01.png",
         "walk_2": "walk/walk_02.png",
         "walk_3": "walk/walk_03.png",
+        "walk_4": "walk/walk_04.png",
         "sing": "sing/sing_01.png",
         "sing_2": "sing/sing_02.png",
+        "sing_3": "sing/sing_03.png",
+        "sing_4": "sing/sing_04.png",
         "sit": "sit/sit_01.png",
         "sleep": "sleep/sleep_01.png",
         "drag": "drag/drag_01.png",
@@ -206,15 +209,19 @@ const VS = `#version 300 es
 precision highp float;
 layout(location=0) in vec2 a_uv;
 uniform sampler2D depthMap;
+uniform sampler2D depthMapNext;
+uniform float frameBlend;
 uniform vec3 look;
 uniform vec4 deform1;
 uniform vec4 deform2;
 uniform vec4 deform3;
 uniform float aspect;
+uniform float zScale;
+uniform float zBias;
 out vec2 v_uv;
 void main(){
   v_uv = a_uv;
-  float d = texture(depthMap, v_uv).r;
+  float d = mix(texture(depthMap, v_uv).r, texture(depthMapNext, v_uv).r, frameBlend);
   float x = (a_uv.x - 0.5) * 2.0;
   float y = (0.5 - a_uv.y) * 2.0;
   float sy = clamp(deform2.y, 0.96, 1.04) * (1.0 + 0.008 * deform2.z);
@@ -232,16 +239,17 @@ void main(){
   float earSide = smoothstep(-0.18, 0.18, x) * 2.0 - 1.0;
   x += clamp(deform2.w * 0.22, -0.012, 0.012) * sideW + clamp(deform3.z, -0.012, 0.012);
   y += clamp(deform3.x * 0.016, -0.008, 0.008) * earW * earSide + clamp(deform1.x, -0.015, 0.040) + clamp(deform3.w, -0.012, 0.012);
-  float z = d * 0.22;
-  float yaw = clamp(look.x * 0.16, -0.16, 0.16);
-  float pitch = clamp(look.y * 0.12, -0.12, 0.12);
+  float vol = smoothstep(0.05, 0.35, d);
+  float z = d * zScale + zBias * vol;
+  float yaw = clamp(look.x * 0.20, -0.22, 0.22);
+  float pitch = clamp(look.y * 0.14, -0.15, 0.15);
   float rx = x*cos(yaw) + z*sin(yaw);
   float rz = -x*sin(yaw) + z*cos(yaw);
   float ry = y*cos(pitch) - rz*sin(pitch);
   rz = y*sin(pitch) + rz*cos(pitch);
-  float focal = 4.2;
-  vec2 cam = vec2(look.x * 0.22, look.y * 0.15);
-  vec2 proj = (vec2(rx, ry) - cam*(rz - 0.10)*1.05) * (focal / max(1.0, focal - (rz - 0.10)*0.65)) * 0.985;
+  float focal = 3.8;
+  vec2 cam = vec2(look.x * 0.28, look.y * 0.19);
+  vec2 proj = (vec2(rx, ry) - cam*(rz - 0.16)*1.05) * (focal / max(1.0, focal - (rz - 0.16)*0.68)) * 1.015;
   proj.x /= max(0.5, aspect);
   gl_Position = vec4(proj, -rz*0.2, 1.0);
 }`;
@@ -250,20 +258,28 @@ const FS = `#version 300 es
 precision highp float;
 uniform sampler2D spriteTex;
 uniform sampler2D depthMap;
+uniform sampler2D spriteTexNext;
+uniform sampler2D depthMapNext;
+uniform float frameBlend;
 uniform vec3 look;
 uniform vec3 tint;
+uniform float layerShade;
 in vec2 v_uv;
 out vec4 frag;
 void main(){
-  vec4 b = texture(spriteTex, v_uv);
+  vec4 b0 = texture(spriteTex, v_uv);
+  vec4 b1 = texture(spriteTexNext, v_uv);
+  float a = mix(b0.a, b1.a, frameBlend);
+  vec3 rgb = a > 1e-4 ? mix(b0.rgb * b0.a, b1.rgb * b1.a, frameBlend) / a : b0.rgb;
+  vec4 b = vec4(rgb, a);
   if (b.a < 0.02) discard;
   float e = 1.0 / 64.0;
   float hx = texture(depthMap, v_uv + vec2(e,0)).r - texture(depthMap, v_uv - vec2(e,0)).r;
   float hy = texture(depthMap, v_uv + vec2(0,e)).r - texture(depthMap, v_uv - vec2(0,e)).r;
-  vec3 n = normalize(vec3(-hx*5.0, hy*5.0, 1.0));
+  vec3 n = normalize(vec3(-hx*4.5, hy*4.5, 1.0));
   vec3 key = normalize(vec3(-0.32 + look.x*0.32, 0.48 + look.y*0.25, 0.88));
   float diff = clamp(dot(n, key), 0.0, 1.0);
-  float shade = 0.975 + 0.045 * diff;
+  float shade = (0.96 + 0.06 * diff) * layerShade;
   vec3 col = b.rgb * shade;
   frag = vec4(clamp(col, 0.0, 1.0), b.a);
 }`;
@@ -315,16 +331,28 @@ if(gl){
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idxs), gl.STATIC_DRAW);
 }
 
-function pickKey(act, t){
-  if(act==="butterfly") return "wave";
-  if(act==="heart"||act==="shy") return "happy";
-  if(act==="dance"||act==="stretch") return (Math.floor(t*2)%2===0)?"wave":"idle";
-  if(act==="peek") return (Math.sin(t*2)>0)?"idle_deadpan":"idle_fang";
-  if(act==="walk") return ["walk","walk_2","walk_3"][Math.floor(t*4)%3];
-  if(act==="sing") return ["sing","sing_2"][Math.floor(t*2)%2];
-  if(act==="crazy") return ["drag","fall","idle_deadpan","happy"][Math.floor(t*5)%4];
-  if(act==="calm") return (t%4>3.5)?"idle_blink":"idle";
-  return PACK.skins[skin].tex[act] ? act : "idle";
+function pickPair(act, t){
+  const smooth = u => u*u*(3-2*u);
+  const cyc = (arr, rate) => {
+    const pos = (t * rate) % arr.length;
+    const i = Math.floor(pos), f = pos - i;
+    const b = f > 0.7 ? smooth((f - 0.7)/0.3) : 0;
+    return [arr[i], arr[(i+1)%arr.length], b];
+  };
+  if(act==="walk") return cyc(["walk","walk_2","walk_3","walk_4"], 4.2);
+  if(act==="sing") return cyc(["sing","sing_2","sing_3","sing_4"], 2.4);
+  if(act==="butterfly") return ["wave","wave",0];
+  if(act==="heart"||act==="shy") return ["happy","happy",0];
+  if(act==="dance"||act==="stretch") return cyc(["wave","idle"], 2.0);
+  if(act==="peek") return cyc(["idle_fang","idle_deadpan"], 0.8);
+  if(act==="crazy") return cyc(["drag","fall","idle_deadpan","happy"], 4.5);
+  if(act==="calm"){
+    const u = (t % 3.2) / 3.2;
+    if(u > 0.44 && u < 0.54) return ["idle","idle_blink", Math.sin(((u-0.44)/0.10)*Math.PI)];
+    return ["idle","idle",0];
+  }
+  const k = PACK.skins[skin].tex[act] ? act : "idle";
+  return [k, k, 0];
 }
 
 function render(now){
@@ -347,11 +375,16 @@ function render(now){
     gl.enable(gl.DEPTH_TEST); gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     gl.useProgram(prog); gl.bindVertexArray(vao);
-    const k = pickKey(action, elapsed);
-    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, loadTex(PACK.skins[skin].tex[k], false));
-    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, loadTex(PACK.skins[skin].depth[k], true));
+    const [k0, k1, fb] = pickPair(action, elapsed);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, loadTex(PACK.skins[skin].tex[k0], false));
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, loadTex(PACK.skins[skin].depth[k0], true));
+    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, loadTex(PACK.skins[skin].tex[k1], false));
+    gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, loadTex(PACK.skins[skin].depth[k1], true));
     gl.uniform1i(gl.getUniformLocation(prog,"spriteTex"), 0);
     gl.uniform1i(gl.getUniformLocation(prog,"depthMap"), 1);
+    gl.uniform1i(gl.getUniformLocation(prog,"spriteTexNext"), 2);
+    gl.uniform1i(gl.getUniformLocation(prog,"depthMapNext"), 3);
+    gl.uniform1f(gl.getUniformLocation(prog,"frameBlend"), fb);
     gl.uniform3f(gl.getUniformLocation(prog,"look"), camX, camY, 1.0);
     const crazy = action==="crazy";
     const bob = crazy ? 0.032*Math.abs(Math.sin(elapsed*12)) : (action==="dance"||action==="walk"?0.022*Math.abs(Math.sin(elapsed*6)):0.006*Math.sin(elapsed*2.4));
@@ -365,6 +398,15 @@ function render(now){
     gl.uniform4f(gl.getUniformLocation(prog,"deform3"), crazy?0.35*Math.sin(elapsed*22):0, 0, shx, shy);
     gl.uniform1f(gl.getUniformLocation(prog,"aspect"), canvas.width/Math.max(1,canvas.height));
     gl.uniform3f(gl.getUniformLocation(prog,"tint"), crazy?1.06:1, crazy?0.96:1, crazy?0.96:1);
+    // Pass 1: rear volumetric thickness shell
+    gl.uniform1f(gl.getUniformLocation(prog,"zScale"), 0.24);
+    gl.uniform1f(gl.getUniformLocation(prog,"zBias"), -0.14);
+    gl.uniform1f(gl.getUniformLocation(prog,"layerShade"), 0.94);
+    gl.drawElements(gl.TRIANGLES, idxCount, gl.UNSIGNED_SHORT, 0);
+    // Pass 2: plump foreground relief
+    gl.uniform1f(gl.getUniformLocation(prog,"zScale"), 0.36);
+    gl.uniform1f(gl.getUniformLocation(prog,"zBias"), 0.0);
+    gl.uniform1f(gl.getUniformLocation(prog,"layerShade"), 1.0);
     gl.drawElements(gl.TRIANGLES, idxCount, gl.UNSIGNED_SHORT, 0);
   }
   requestAnimationFrame(render);

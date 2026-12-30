@@ -2,12 +2,16 @@
 layout(location = 0) in vec2 a_uv;
 
 uniform sampler2D depthMap;
+uniform sampler2D depthMapNext;
+uniform float frameBlend;
 uniform vec3 look;          // (cam_x, cam_y, cam_z) normalized parallax offset
 uniform vec4 deform1;       // (bob_y, shift_x, head_tilt, lean)
 uniform vec4 deform2;       // (squash_x, squash_y, breath, hair_sway)
 uniform vec4 deform3;       // (ear_wiggle, tail_wag, shake_x, shake_y)
 uniform vec4 extra;         // (head_yaw, head_pitch, flip_x, land_squash)
 uniform float aspect;       // output aspect
+uniform float zScale;       // relief depth scale (0.36 front, 0.24 rear volume shell)
+uniform float zBias;        // rear shell depth offset (0.0 front, -0.14 rear)
 
 out vec2 v_uv;
 out float v_depth;
@@ -18,8 +22,8 @@ void main() {
     float tex_u = mix(uv.x, 1.0 - uv.x, step(0.5, extra.z));
     v_uv = vec2(tex_u, uv.y);
 
-    // Sample precomputed smooth relief height [0..1]
-    float d = texture(depthMap, v_uv).r;
+    // Sample smoothly interpolated relief height [0..1] between current & next frame
+    float d = mix(texture(depthMap, v_uv).r, texture(depthMapNext, v_uv).r, frameBlend);
     v_depth = d;
 
     // Centered quad coordinates: x in [-1, 1], y in [-1, 1] (+y up, bottom anchored at y=-1)
@@ -44,7 +48,7 @@ void main() {
     x = rel.x * ca - rel.y * sa;
     y = rel.x * sa + rel.y * ca - 0.78;
 
-    // Ultra-subtle secondary micro-motion strictly outside the face region (no sine ripples, no sign() seam)
+    // Ultra-subtle secondary micro-motion strictly outside the face region
     float side_w = smoothstep(0.56, 0.92, abs(x)) * smoothstep(0.35, -0.55, y);
     float ear_w = smoothstep(0.65, 0.94, y) * smoothstep(0.18, 0.55, abs(x));
     float ear_side = smoothstep(-0.18, 0.18, x) * 2.0 - 1.0;
@@ -58,10 +62,11 @@ void main() {
     x += clamp(deform1.y, -0.04, 0.04) + clamp(deform3.z, -0.012, 0.012);
     y += clamp(deform1.x, -0.015, 0.040) + clamp(deform3.w, -0.012, 0.012);
 
-    // Uniform rigid 3D relief rotation & sleek off-axis perspective parallax
-    float z = d * 0.22;
-    float yaw = clamp(extra.x * 0.18 + look.x * 0.16, -0.16, 0.16);
-    float pitch = clamp(extra.y * 0.14 + look.y * 0.12, -0.12, 0.12);
+    // Volumetric 3D relief with weight-gated rear thickness offset (no ghosting on thin ahoge/edges)
+    float vol = smoothstep(0.05, 0.35, d);
+    float z = d * zScale + zBias * vol;
+    float yaw = clamp(extra.x * 0.20 + look.x * 0.20, -0.22, 0.22);
+    float pitch = clamp(extra.y * 0.14 + look.y * 0.14, -0.15, 0.15);
     float cy = cos(yaw), syaw = sin(yaw);
     float rx = x * cy + z * syaw;
     float rz = -x * syaw + z * cy;
@@ -69,11 +74,11 @@ void main() {
     float ry = y * cp - rz * sp;
     rz = y * sp + rz * cp;
 
-    float focal = 4.2;
+    float focal = 3.8;
     float zoom = clamp(look.z, 0.88, 1.18);
-    vec2 cam = vec2(look.x * 0.22, look.y * 0.15);
-    float dist = focal - (rz - 0.10) * 0.65;
-    vec2 proj = (vec2(rx, ry) - cam * (rz - 0.10) * 1.05) * (focal / max(1.0, dist)) * 0.985 * zoom;
+    vec2 cam = vec2(look.x * 0.28, look.y * 0.19);
+    float dist = focal - (rz - 0.16) * 0.68;
+    vec2 proj = (vec2(rx, ry) - cam * (rz - 0.16) * 1.05) * (focal / max(1.0, dist)) * 1.015 * zoom;
     proj.x /= max(0.5, aspect);
 
     v_pos = vec3(rx, ry, rz);
