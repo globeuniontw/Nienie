@@ -69,6 +69,7 @@ class MotionPlayer:
         self._archive_skin: str | None = None
 
         self._frame: QImage | None = None
+        self.last_image: QImage | None = None
         self._pixmap: QPixmap | None = None
         self._pixmap_key = ()
         self._ss = 2
@@ -207,8 +208,17 @@ class MotionPlayer:
         tail = 2.6 * math.sin(12.0 * q) * math.exp(-2.6 * q) if 0.0 <= q < 2.2 else 0.0
         land_squash = self._land_amp * math.sin(la * 16.0) * math.exp(-5.8 * la) if 0.0 <= la < 1.1 else 0.0
 
-        look = (self.camera_x, self.camera_y, self.camera_z)
-        seek = (self.neck_x * 0.45, self.neck_y * 0.35)
+        if self.action in ("walk", "drag", "fall"):
+            look_scale = 0.30
+            seek_scale = 0.15
+            seek_y_scale = 0.12
+        else:
+            look_scale = 1.0
+            seek_scale = 0.45
+            seek_y_scale = 0.35
+
+        look = (self.camera_x * look_scale, self.camera_y * look_scale, self.camera_z)
+        seek = (self.neck_x * seek_scale, self.neck_y * seek_y_scale)
         touch = (pet, tilt, ear, hair)
         posture_add = (0.0, 0.0, land_squash, 0.0)
         return look, seek, touch, tail, posture_add
@@ -346,6 +356,7 @@ class MotionPlayer:
             img = self._baked_frame(flip_x)
         if img is None:
             return None
+        self.last_image = img
         pm = QPixmap.fromImage(
             img.scaled(px_size, px_size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
             if img.width() != px_size

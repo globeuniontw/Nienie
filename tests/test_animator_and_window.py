@@ -11,7 +11,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from PyQt6.QtWidgets import QApplication
 
-from animator import NoteParticleSystem, resolve_appearance
+from animator import NoteParticleSystem, SpriteAnimator, resolve_appearance
+import paths
 from config_store import ConfigStore
 from pet_window import PetWindow
 from tray_menu import build_pet_menu
@@ -49,6 +50,35 @@ class TestAnimatorAndWindow(unittest.TestCase):
             self.assertTrue(any("小猫发疯" in t for t in texts))
             self.assertTrue(any("抱抱大鲔鱼" in t for t in texts))
             win.close()
+
+    def test_2d_walk_zero_alpha_flicker(self) -> None:
+        import numpy as np
+        for skin in ("pajama", "jk"):
+            anim = SpriteAnimator(paths.sprites_dir(), animation_fps={"walk": 6.5}, appearance_mode=skin)
+            anim.set_state("walk")
+            unique_hashes: set[bytes] = set()
+            foot_crops: list[np.ndarray] = []
+            for _ in range(60):
+                img = anim.current_image("walk", facing_right=True, size=256, dpr=1.0)
+                # Center head & torso pixels must remain 100% opaque on every tick (zero alpha crossfade dip)
+                self.assertEqual(img.pixelColor(135, 110).alpha(), 255)
+                self.assertEqual(img.pixelColor(145, 175).alpha(), 255)
+                ptr = img.bits()
+                ptr.setsize(img.sizeInBytes())
+                arr = np.frombuffer(ptr, dtype=np.uint8).reshape((img.height(), img.width(), 4))
+                foot = arr[190:249, :, :].copy()
+                h = foot.tobytes()
+                if h not in unique_hashes:
+                    unique_hashes.add(h)
+                    foot_crops.append(foot)
+                anim.advance(0.016)
+            self.assertGreaterEqual(len(unique_hashes), 3)
+            diffs = [
+                float(np.abs(foot_crops[i].astype(np.float32) - foot_crops[j].astype(np.float32)).mean())
+                for i in range(len(foot_crops))
+                for j in range(i + 1, len(foot_crops))
+            ]
+            self.assertGreater(max(diffs), 2.0)
 
 
 if __name__ == "__main__":

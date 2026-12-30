@@ -7,7 +7,7 @@ CLIPS: dict[str, tuple[float, int, bool]] = {
     "butterfly": (4.8, 144, False),
     "wave": (2.4, 72, False),
     "happy": (2.4, 72, False),
-    "walk": (1.2, 36, True),
+    "walk": (0.64, 20, True),
     "drag": (1.8, 54, True),
     "fall": (1.2, 36, True),
     "sit": (3.0, 90, True),

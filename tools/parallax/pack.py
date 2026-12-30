@@ -339,7 +339,11 @@ function pickPair(act, t){
     const b = f > 0.7 ? smooth((f - 0.7)/0.3) : 0;
     return [arr[i], arr[(i+1)%arr.length], b];
   };
-  if(act==="walk") return cyc(["walk","walk_2","walk_3","walk_4"], 4.2);
+  if(act==="walk"){
+    const arr = ["walk","walk_2","walk_3","walk_4"];
+    const i = Math.floor(t * 6.25) % arr.length;
+    return [arr[i], arr[i], 0];
+  }
   if(act==="sing") return cyc(["sing","sing_2","sing_3","sing_4"], 2.4);
   if(act==="butterfly") return ["wave","wave",0];
   if(act==="heart"||act==="shy") return ["happy","happy",0];
@@ -387,7 +391,7 @@ function render(now){
     gl.uniform1f(gl.getUniformLocation(prog,"frameBlend"), fb);
     gl.uniform3f(gl.getUniformLocation(prog,"look"), camX, camY, 1.0);
     const crazy = action==="crazy";
-    const bob = crazy ? 0.032*Math.abs(Math.sin(elapsed*12)) : (action==="dance"||action==="walk"?0.022*Math.abs(Math.sin(elapsed*6)):0.006*Math.sin(elapsed*2.4));
+    const bob = crazy ? 0.032*Math.abs(Math.sin(elapsed*12)) : (action==="walk" ? 0.016*Math.pow(Math.sin(elapsed*Math.PI*3.125), 2) : (action==="dance" ? 0.022*Math.abs(Math.sin(elapsed*6)) : 0.006*Math.sin(elapsed*2.4)));
     const tilt = crazy ? 0.07*Math.sin(elapsed*10) : 0.025*Math.sin(elapsed*1.8);
     const lean = action==="dance"?0.03*Math.sin(elapsed*4.0):(crazy?0.03*Math.cos(elapsed*9):0);
     const shx = crazy ? 0.010*Math.sin(elapsed*42) : 0;

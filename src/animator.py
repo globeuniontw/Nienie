@@ -35,7 +35,9 @@ def resolve_appearance(mode: str, now_dt: datetime | None = None) -> str:
 
 
 def mirror_image(image: QImage) -> QImage:
-    return image.transformed(QTransform().scale(-1, 1), Qt.TransformationMode.SmoothTransformation)
+    return image.transformed(QTransform().scale(-1, 1), Qt.TransformationMode.SmoothTransformation).convertToFormat(
+        QImage.Format.Format_ARGB32_Premultiplied
+    )
 
 
 def ensure_sprites_exist(sprites_root: Path) -> int:
@@ -196,9 +198,10 @@ class SpriteAnimator:
         self.appearance_mode = appearance_mode
         self.current_skin = resolve_appearance(appearance_mode)
         self._images: dict[str, dict[str, list[QImage]]] = {}
-        self._pixmaps: dict[tuple[str, str, int, bool, int, int], QPixmap] = {}
+        self._pixmaps: dict[tuple[str, str, int, bool, int], tuple[QPixmap, QImage]] = {}
         self._state = "idle"
         self._frame_time = 0.0
+        self._idle_time = 0.0
         self._frame_index = 0
         self.reload()
 
@@ -215,7 +218,7 @@ class SpriteAnimator:
                     for png in sorted(folder.glob("*.png")):
                         im = QImage(str(png))
                         if not im.isNull():
-                            imgs.append(im.convertToFormat(QImage.Format.Format_ARGB32))
+                            imgs.append(im.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied))
                 skin_map[state] = imgs
             spec_dir = base / "special"
             for name in SPECIAL:
@@ -223,13 +226,13 @@ class SpriteAnimator:
                 if p.is_file():
                     im = QImage(str(p))
                     if not im.isNull():
-                        skin_map[name] = [im.convertToFormat(QImage.Format.Format_ARGB32)]
+                        skin_map[name] = [im.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)]
             if not skin_map.get("idle"):
                 skin_map["idle"] = [self._fallback_blank()]
             self._images[skin] = skin_map
 
     def _fallback_blank(self) -> QImage:
-        im = QImage(256, 256, QImage.Format.Format_ARGB32)
+        im = QImage(256, 256, QImage.Format.Format_ARGB32_Premultiplied)
         im.fill(Qt.GlobalColor.transparent)
         return im
 
@@ -249,44 +252,67 @@ class SpriteAnimator:
         if state_key != self._state:
             self._state = state_key
             self._frame_time = 0.0
+            self._idle_time = 0.0
             self._frame_index = 0
-            self._frame_frac = 0.0
 
-    def advance(self, dt: float) -> None:
+    def advance(self, dt: float) -> bool:
         dt = max(0.0, float(dt))
-        self._elapsed = getattr(self, "_elapsed", 0.0) + dt
-        if self._state == "crazy":
-            fps = 10.0
-            frames = self._frames_for("crazy")
-        else:
-            fps = float(self.animation_fps.get(self._state, 4.5))
-            frames = self._frames_for(self._state)
-        if len(frames) <= 1 or fps <= 0.0:
-            self._frame_frac = 0.0
-            return
+        frames = self._frames_for(self._state)
+        n = len(frames)
+        if n <= 1:
+            changed = self._frame_index != 0
+            self._frame_index = 0
+            return changed
+
+        old_idx = self._frame_index % n
+        if self._state == "idle" and n >= 4:
+            # Natural 8.0s blink & expression schedule (matches Tsukimi crisp 2D rhythm)
+            self._idle_time = (self._idle_time + dt) % 8.0
+            t = self._idle_time
+            if (2.3 <= t < 2.45) or (6.1 <= t < 6.25):
+                new_idx = 1
+            elif 4.2 <= t < 5.0:
+                new_idx = 2
+            elif 7.1 <= t < 7.6:
+                new_idx = 3
+            else:
+                new_idx = 0
+            self._frame_index = new_idx
+            return new_idx != old_idx
+
+        fps = 10.0 if self._state == "crazy" else float(self.animation_fps.get(self._state, 4.5))
+        if fps <= 0.0:
+            return False
         self._frame_time += dt
         period = 1.0 / fps
         if self._frame_time >= period:
             steps = int(self._frame_time // period)
             self._frame_time -= steps * period
-            self._frame_index = (self._frame_index + steps) % len(frames)
-        self._frame_frac = max(0.0, min(1.0, self._frame_time / period))
+            self._frame_index = (self._frame_index + steps) % n
+        return (self._frame_index % n) != old_idx
 
-    def _base_pixmap(self, state_key: str, idx: int, mirror: bool, px_size: int) -> QPixmap:
+    def _base_entry(self, state_key: str, idx: int, mirror: bool, px_size: int, dpr: float = 1.0) -> tuple[QPixmap, QImage]:
         cache_key = (self.current_skin, state_key, idx, mirror, px_size)
         cached = self._pixmaps.get(cache_key)
         if cached is not None:
+            cached[0].setDevicePixelRatio(max(1.0, float(dpr)))
             return cached
         frames = self._frames_for(state_key)
         img = frames[idx % len(frames)]
         if mirror:
             img = mirror_image(img)
-        scaled = img.scaled(px_size, px_size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        scaled = img.scaled(
+            px_size,
+            px_size,
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        ).convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
         pm = QPixmap.fromImage(scaled)
+        pm.setDevicePixelRatio(max(1.0, float(dpr)))
         if len(self._pixmaps) > 256:
             self._pixmaps.clear()
-        self._pixmaps[cache_key] = pm
-        return pm
+        self._pixmaps[cache_key] = (pm, scaled)
+        return pm, scaled
 
     def _frames_for(self, key: str) -> list[QImage]:
         skin_map = self._images.get(self.current_skin) or self._images.get("pajama") or {}
@@ -302,65 +328,19 @@ class SpriteAnimator:
             return frames
         return skin_map.get("idle", [self._fallback_blank()])
 
+    def current_image(self, state_key: str, facing_right: bool, size: int, dpr: float = 1.0) -> QImage:
+        self.set_state(state_key)
+        frames = self._frames_for(state_key)
+        idx = self._frame_index % len(frames)
+        mirror = (state_key in MIRROR_STATES) and (not facing_right)
+        px_size = max(32, int(round(size * max(1.0, float(dpr)))))
+        return self._base_entry(state_key, idx, mirror, px_size, dpr=dpr)[1]
+
     def current_pixmap(self, state_key: str, facing_right: bool, size: int, dpr: float = 1.0) -> QPixmap:
         self.set_state(state_key)
         frames = self._frames_for(state_key)
-        n = len(frames)
-        idx = self._frame_index % n
-        nxt = (idx + 1) % n
+        idx = self._frame_index % len(frames)
         mirror = (state_key in MIRROR_STATES) and (not facing_right)
         px_size = max(32, int(round(size * max(1.0, float(dpr)))))
-        pm0 = self._base_pixmap(state_key, idx, mirror, px_size)
-
-        # Smooth 60fps continuous motion + subtle frame crossfade during last 26% of each frame
-        t = getattr(self, "_elapsed", 0.0)
-        frac = getattr(self, "_frame_frac", 0.0)
-        blend = 0.0
-        if n > 1 and frac > 0.74:
-            u = (frac - 0.74) / 0.26
-            blend = u * u * (3.0 - 2.0 * u)
-
-        bob_y = 0.0
-        shift_x = 0.0
-        rot_deg = 0.0
-        sx = 1.0
-        sy = 1.0
-        if state_key == "walk":
-            bob_y = -0.024 * px_size * abs(math.sin(t * 10.5))
-            rot_deg = 2.0 * math.sin(t * 5.25)
-        elif state_key in ("idle", "sit", "plushie"):
-            sy = 1.0 + 0.012 * math.sin(t * 2.4)
-            sx = 1.0 / sy
-        elif state_key in ("sing", "dance"):
-            bob_y = -0.022 * px_size * abs(math.sin(t * 7.0))
-            rot_deg = 2.6 * math.sin(t * 3.5)
-        elif state_key == "drag":
-            rot_deg = 4.0 * math.sin(t * 5.5)
-        elif state_key == "sleep":
-            sy = 1.0 + 0.016 * math.sin(t * 1.6)
-            sx = 1.0 / sy
-        elif state_key == "crazy":
-            bob_y = -0.030 * px_size * abs(math.sin(t * 16.0))
-            shift_x = 0.012 * px_size * math.sin(t * 28.0)
-            rot_deg = 4.2 * math.sin(t * 14.0)
-
-        out = QPixmap(px_size, px_size)
-        out.fill(Qt.GlobalColor.transparent)
-        p = QPainter(out)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-        p.translate(px_size * 0.5 + shift_x, px_size + bob_y)
-        p.rotate(rot_deg)
-        p.scale(sx, sy)
-        p.translate(-px_size * 0.5, -px_size)
-        if blend > 0.005:
-            pm1 = self._base_pixmap(state_key, nxt, mirror, px_size)
-            p.setOpacity(1.0 - blend)
-            p.drawPixmap(0, 0, pm0)
-            p.setOpacity(blend)
-            p.drawPixmap(0, 0, pm1)
-        else:
-            p.drawPixmap(0, 0, pm0)
-        p.end()
-        out.setDevicePixelRatio(max(1.0, float(dpr)))
-        return out
+        # Return 100% opaque cached QPixmap directly — zero alpha crossfade flicker or resampling shimmer.
+        return self._base_entry(state_key, idx, mirror, px_size, dpr=dpr)[0]

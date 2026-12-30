@@ -5,7 +5,7 @@
   "scale": 1,
   "fps": 60,
   "gravity": 1800,
-  "walk_speed": 56,
+  "walk_speed": 64,
   "max_throw_speed": 1300,
   "friction": 0.92,
   "sleep_after": 900,
@@ -29,13 +29,13 @@
   "hourly_chime": false,
   "affection": 0,
   "animation_fps": {
-    "idle": 4.5,
-    "walk": 8.0,
+    "idle": 4.0,
+    "walk": 6.5,
     "drag": 5.0,
     "fall": 5.0,
-    "sit": 2.0,
-    "sing": 4.0,
-    "sleep": 1.5
+    "sit": 1.8,
+    "sing": 3.5,
+    "sleep": 1.2
   },
   "space_url": "https://space.bilibili.com/3494353171384348",
   "live_url": "https://space.bilibili.com/3494353171384348",

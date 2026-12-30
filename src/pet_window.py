@@ -7,7 +7,7 @@ from pathlib import Path
 import random
 import time
 
-from PyQt6.QtCore import QPoint, QRect, Qt, QTimer, QUrl
+from PyQt6.QtCore import QPoint, QPointF, QRect, Qt, QTimer, QUrl
 from PyQt6.QtGui import (
     QColor,
     QCursor,
@@ -70,6 +70,9 @@ class PetWindow(QWidget):
         self._last_ledge_scan = 0.0
         self._ledges: list[window_ledges.WindowLedge] = []
         self._roam_target: tuple[float, float] | None = None
+        self._manual_song_until = 0.0
+        self._breath = 0
+        self._last_breath = 0
 
         self.setWindowTitle("捏捏yoo")
         self._apply_window_flags()
@@ -228,7 +231,9 @@ class PetWindow(QWidget):
         self.particles.spawn_burst("skin", skin=self.animator.current_skin, count=5)
 
     def action_sing(self) -> None:
-        self.fsm.force_action(PetState.SING, time.monotonic())
+        now = time.monotonic()
+        self.fsm.force_action(PetState.SING, now)
+        self._manual_song_until = now + 21.5
         self.audio.sync_state(True)
         lines = self.config.sing_lines()
         if lines:
@@ -428,6 +433,7 @@ class PetWindow(QWidget):
 
     def enter_dnd_sleep(self) -> None:
         self._special_action = None
+        self._manual_song_until = 0.0
         self.audio.stop()
         self.fsm.force_action(PetState.SLEEP, time.monotonic(), lock_dnd=True)
         self.particles.spawn_burst("zzz", skin=self.animator.current_skin, count=4)
@@ -478,6 +484,28 @@ class PetWindow(QWidget):
         self.bubble.close()
         super().closeEvent(event)
 
+    def _pixel_is_opaque(self, local_pos: QPointF) -> bool:
+        img: QImage | None = None
+        if self.config.motion_mode == "live3d":
+            img = self.motion.last_image
+        if img is None:
+            now = time.monotonic()
+            act = self._effective_action(now)
+            anim_key = (
+                "happy"
+                if act in ("heart", "shy", "happy")
+                else ("wave" if act in ("wave", "butterfly", "dance", "stretch") else self.fsm.state.animation_key)
+            )
+            dpr = self.devicePixelRatioF() or 1.0
+            img = self.animator.current_image(anim_key, self.fsm.facing_right, self.width(), dpr=dpr)
+        if img is None or img.isNull():
+            return True
+        ix = int(round(local_pos.x() * img.width() / max(1, self.width())))
+        iy = int(round(local_pos.y() * img.height() / max(1, self.height())))
+        if not (0 <= ix < img.width() and 0 <= iy < img.height()):
+            return False
+        return img.pixelColor(ix, iy).alpha() >= 16
+
     def _active_floor_y(self, bounds: ScreenBounds) -> float:
         floor = self.physics.floor_y(bounds)
         if self._perch_y is not None:
@@ -522,13 +550,13 @@ class PetWindow(QWidget):
             self.say(self.config.reminder_text(), duration_ms=12000, clickable=True)
             self.particles.spawn_burst("heart", skin=self.animator.current_skin, count=6)
 
-        # Keep audio synced only while singing
-        self.audio.sync_state(self.fsm.state == PetState.SING and not self.fsm.dnd_locked)
+        # Keep audio synced strictly to manual sing action (autonomous singing stays silent)
+        self.audio.sync_state(now < self._manual_song_until and not self.fsm.dnd_locked)
 
         bounds = self._screen_bounds()
         all_bounds = self._all_screen_bounds()
 
-        # Occasional Win32 window ledge refresh when perched
+        # Refresh Win32 window ledges occasionally when snap_to_windows is enabled
         if self.config.snap_to_windows and now - self._last_ledge_scan > 0.35:
             self._last_ledge_scan = now
             try:
@@ -536,26 +564,112 @@ class PetWindow(QWidget):
             except Exception:
                 self._ledges = []
 
+        # Track active perched window ledge so she rides moving windows & drops if closed
+        active_ledge: window_ledges.WindowLedge | None = None
+        if self.config.snap_to_windows and self._perch_hwnd is not None and not self._dragging:
+            try:
+                active_ledge = window_ledges.get_window_ledge(self._perch_hwnd)
+            except Exception:
+                active_ledge = None
+            if active_ledge is None:
+                self._perch_hwnd = None
+                self._perch_y = None
+                if self.physics.is_above_floor(bounds) and self.fsm.state != PetState.FALLING:
+                    self.fsm.on_drag_release(now, above_floor=True)
+            else:
+                self._perch_y = float(active_ledge.top - self.height())
+                if self.fsm.state != PetState.FALLING:
+                    self.physics.y = self._perch_y
+
         # Movement & physics
+        moved = False
         if not self._dragging:
+            prev_x, prev_y = self.physics.x, self.physics.y
             if self.fsm.state == PetState.FALLING:
                 eff_floor = self._active_floor_y(bounds)
                 floor_bounds = ScreenBounds(all_bounds.left, all_bounds.top, all_bounds.right, int(eff_floor + self.height()))
                 res = self.physics.step_fall(dt, floor_bounds)
+                if self.config.snap_to_windows and self._ledges and self.physics.vy > 0.0:
+                    prev_foot = prev_y + self.height()
+                    new_foot = res.y + self.height()
+                    foot_x = res.x + self.width() * 0.5
+                    landed_ledge = window_ledges.find_landing_ledge(
+                        foot_x, prev_foot, new_foot, self._ledges, min_top=bounds.top + 8.0
+                    )
+                    if landed_ledge is not None:
+                        self._perch_hwnd = landed_ledge.hwnd
+                        self._perch_y = float(landed_ledge.top - self.height())
+                        self.physics.y = self._perch_y
+                        self.physics.vx = 0.0
+                        self.physics.vy = 0.0
+                        res.y = self._perch_y
+                        res.landed = True
                 if res.landed:
                     self.motion.trigger_land(res.impact_speed)
                     self.fsm.on_landed(now, res.impact_speed)
                 self.move(int(round(res.x)), int(round(res.y)))
+                moved = (abs(res.x - prev_x) > 0.01 or abs(res.y - prev_y) > 0.01)
             elif self.fsm.state in (PetState.WALK_LEFT, PetState.WALK_RIGHT):
                 direction = -1 if self.fsm.state == PetState.WALK_LEFT else 1
-                res = self.physics.step_walk(dt, direction, bounds)
-                if res.hit_wall:
-                    self.fsm.on_wall_bounce(res.new_direction, now)
-                if self.config.free_roam:
-                    # Gentle vertical drift during free roam
-                    fy = max(bounds.top + 8, min(self.physics.floor_y(bounds), self.physics.y + math.sin(now * 0.7) * 18.0 * dt))
-                    self.physics.y = fy
+                if self.config.free_roam and active_ledge is None:
+                    min_x = float(bounds.left)
+                    max_x = float(max(bounds.left, bounds.right - self.width()))
+                    min_y = float(bounds.top + 8)
+                    max_y = float(max(min_y, self.physics.floor_y(bounds)))
+                    if self._roam_target is None:
+                        self._roam_target = (
+                            self.rng.uniform(min_x, max_x),
+                            self.rng.uniform(min_y, max_y),
+                        )
+                    tx, ty = self._roam_target
+                    dx = tx - self.physics.x
+                    dy = ty - self.physics.y
+                    dist = math.hypot(dx, dy)
+                    step = self.physics.walk_speed * dt
+                    if dist <= max(4.0, step):
+                        self.physics.x = tx
+                        self.physics.y = ty
+                        self._roam_target = None
+                        self.fsm.set_state(PetState.IDLE, now)
+                    else:
+                        self.physics.x += (dx / dist) * step
+                        self.physics.y += (dy / dist) * step
+                        self.fsm.facing_right = (dx >= 0.0)
+                    self.physics.x = max(min_x, min(max_x, self.physics.x))
+                    self.physics.y = max(min_y, min(max_y, self.physics.y))
+                    self.move(int(round(self.physics.x)), int(round(self.physics.y)))
+                    moved = True
+                elif active_ledge is not None:
+                    min_lx = max(float(bounds.left), active_ledge.left - self.width() * 0.35)
+                    max_lx = min(float(bounds.right - self.width()), active_ledge.right - self.width() * 0.65)
+                    if max_lx < min_lx:
+                        min_lx = max_lx = max(float(bounds.left), min(float(bounds.right - self.width()), active_ledge.left + (active_ledge.width - self.width()) * 0.5))
+                    self.physics.x += direction * self.physics.walk_speed * dt
+                    self.physics.y = self._perch_y if self._perch_y is not None else float(active_ledge.top - self.height())
+                    if self.physics.x <= min_lx:
+                        self.physics.x = min_lx
+                        self.fsm.on_wall_bounce(1, now)
+                    elif self.physics.x >= max_lx:
+                        self.physics.x = max_lx
+                        self.fsm.on_wall_bounce(-1, now)
+                    self.move(int(round(self.physics.x)), int(round(self.physics.y)))
+                    moved = (abs(self.physics.x - prev_x) > 0.01 or abs(self.physics.y - prev_y) > 0.01)
+                else:
+                    res = self.physics.step_walk(dt, direction, bounds)
+                    if res.hit_wall:
+                        self.fsm.on_wall_bounce(res.new_direction, now)
+                    self.move(int(round(self.physics.x)), int(round(self.physics.y)))
+                    moved = (abs(self.physics.x - prev_x) > 0.01 or abs(self.physics.y - prev_y) > 0.01)
+            elif active_ledge is not None:
+                # Gently ride moving window even when standing/sitting
+                min_lx = max(float(bounds.left), active_ledge.left - self.width() * 0.35)
+                max_lx = min(float(bounds.right - self.width()), active_ledge.right - self.width() * 0.65)
+                if max_lx < min_lx:
+                    min_lx = max_lx = max(float(bounds.left), min(float(bounds.right - self.width()), active_ledge.left + (active_ledge.width - self.width()) * 0.5))
+                self.physics.x = max(min_lx, min(max_lx, self.physics.x))
+                self.physics.y = float(active_ledge.top - self.height())
                 self.move(int(round(self.physics.x)), int(round(self.physics.y)))
+                moved = (abs(self.physics.x - prev_x) > 0.01 or abs(self.physics.y - prev_y) > 0.01)
 
         if self.bubble.isVisible():
             self.bubble.position_near(self._say_rect(), self._screen_qrect())
@@ -563,12 +677,25 @@ class PetWindow(QWidget):
         # Advance animation + particles
         act = self._effective_action(now)
         vt = self._view_target(now)
+        particles_changed = self.particles.update(dt, active=(self.fsm.state == PetState.SING))
         if self.config.motion_mode == "live3d":
+            self._breath = 0
             self.motion.advance(act, dt, target=(vt[0], vt[1]), view_target=vt)
+            self.update()
         else:
-            self.animator.advance(dt)
-        self.particles.update(dt, active=(self.fsm.state == PetState.SING))
-        self.update()
+            anim_key = (
+                "happy"
+                if act in ("heart", "shy", "happy")
+                else ("wave" if act in ("wave", "butterfly", "dance", "stretch") else self.fsm.state.animation_key)
+            )
+            self.animator.set_state(anim_key)
+            frame_changed = self.animator.advance(dt)
+            new_breath = int(round(0.5 * (1.0 - math.cos(now * 2.2)))) if self.fsm.state == PetState.IDLE else 0
+            breath_changed = (new_breath != self._last_breath)
+            self._breath = new_breath
+            self._last_breath = new_breath
+            if moved or frame_changed or particles_changed or breath_changed:
+                self.update()
 
     def _paint_pet(self, p: QPainter) -> None:
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -583,7 +710,9 @@ class PetWindow(QWidget):
         if pm is None:
             anim_key = "happy" if act in ("heart", "shy", "happy") else ("wave" if act in ("wave", "butterfly", "dance", "stretch") else self.fsm.state.animation_key)
             pm = self.animator.current_pixmap(anim_key, self.fsm.facing_right, self.width(), dpr=dpr)
-        p.drawPixmap(0, 0, pm)
+            p.drawPixmap(0, -self._breath, pm)
+        else:
+            p.drawPixmap(0, 0, pm)
         self.particles.paint(p, self.width(), self.height())
 
     def paintEvent(self, _event) -> None:
@@ -592,6 +721,9 @@ class PetWindow(QWidget):
         p.end()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
+        if not self._pixel_is_opaque(event.position()):
+            event.ignore()
+            return
         if event.button() == Qt.MouseButton.RightButton:
             self._context_menu.popup(event.globalPosition().toPoint())
             event.accept()
@@ -657,6 +789,7 @@ class PetWindow(QWidget):
                         cx = self.physics.x + self.width() * 0.5
                         for ledge in self._ledges:
                             if ledge.left <= cx <= ledge.right and abs(feet_y - ledge.top) <= 32:
+                                self._perch_hwnd = ledge.hwnd
                                 self._perch_y = float(ledge.top - self.height())
                                 self.physics.y = self._perch_y
                                 self.move(int(round(self.physics.x)), int(round(self.physics.y)))

@@ -48,15 +48,13 @@ void main() {
     x = rel.x * ca - rel.y * sa;
     y = rel.x * sa + rel.y * ca - 0.78;
 
-    // Ultra-subtle secondary micro-motion strictly outside the face region
+    // Ultra-subtle secondary micro-motion strictly outside the face region (100% left/right symmetric)
     float side_w = smoothstep(0.56, 0.92, abs(x)) * smoothstep(0.35, -0.55, y);
     float ear_w = smoothstep(0.65, 0.94, y) * smoothstep(0.18, 0.55, abs(x));
     float ear_side = smoothstep(-0.18, 0.18, x) * 2.0 - 1.0;
-    float tail_w = smoothstep(0.42, 0.88, x) * smoothstep(-0.12, -0.72, y);
 
     x += clamp(deform2.w * 0.22, -0.012, 0.012) * side_w;
     y += clamp(deform3.x * 0.016, -0.008, 0.008) * ear_w * ear_side;
-    y += clamp(deform3.y * 0.010, -0.008, 0.008) * tail_w;
 
     // Whole-body bob, horizontal shift & subtle shake
     x += clamp(deform1.y, -0.04, 0.04) + clamp(deform3.z, -0.012, 0.012);

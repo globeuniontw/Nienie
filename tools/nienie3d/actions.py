@@ -140,33 +140,41 @@ def pose(action: str, elapsed: float) -> PoseParams:
 
     elif action == "walk":
         p.sprite_state = "walk"
-        p.frame_idx, p.next_frame_idx, p.frame_blend = _cycle_frame(u * 4.0, 4, 0.30)
-        stride = math.sin(u * tau * 2.0)
-        p.bob_y = 0.034 * abs(stride)
-        p.lean = 0.045 * math.cos(u * tau * 2.0)
-        p.head_tilt = -0.03 * math.sin(u * tau * 2.0)
-        p.hair_sway = 0.06 * math.sin(u * tau * 2.0 - 0.7)
-        p.tail_wag = 0.85 * math.sin(u * tau * 2.0)
-        p.squash_y = 1.0 + 0.03 * math.cos(u * tau * 4.0)
-        p.squash_x = 1.0 - 0.015 * math.cos(u * tau * 4.0)
+        idx = int((u * 4.0) % 4)
+        p.frame_idx = idx
+        p.next_frame_idx = idx
+        p.frame_blend = 0.0
+        p.bob_y = 0.016 * (math.sin(u * tau) ** 2)
+        p.lean = 0.016
+        p.head_tilt = 0.015 * math.sin(u * tau)
+        p.hair_sway = 0.018 * math.sin(u * tau - 0.6)
+        p.tail_wag = 0.55 * math.sin(u * tau * 2.0)
+        p.squash_y = 1.0
+        p.squash_x = 1.0
 
     elif action == "drag":
         p.sprite_state = "drag"
-        p.frame_idx, p.next_frame_idx, p.frame_blend = _cycle_frame(u * 3.0, 3, 0.30)
-        p.lean = 0.11 * math.sin(u * tau * 2.0)
-        p.head_tilt = 0.09 * math.sin(u * tau * 2.0 - 0.4)
-        p.hair_sway = 0.12 * math.sin(u * tau * 3.0)
-        p.ear_wiggle = 0.65 * math.sin(u * tau * 5.0)
-        p.squash_y = 1.04
-        p.squash_x = 0.96
+        idx = int((u * 3.0) % 3)
+        p.frame_idx = idx
+        p.next_frame_idx = idx
+        p.frame_blend = 0.0
+        p.lean = 0.08 * math.sin(u * tau * 2.0)
+        p.head_tilt = 0.07 * math.sin(u * tau * 2.0 - 0.4)
+        p.hair_sway = 0.08 * math.sin(u * tau * 3.0)
+        p.ear_wiggle = 0.45 * math.sin(u * tau * 5.0)
+        p.squash_y = 1.03
+        p.squash_x = 0.97
 
     elif action == "fall":
         p.sprite_state = "fall"
-        p.frame_idx, p.next_frame_idx, p.frame_blend = _cycle_frame(u * 2.0, 2, 0.30)
-        p.squash_y = 1.06 + 0.02 * math.sin(u * tau * 4.0)
-        p.squash_x = 0.94
-        p.hair_sway = 0.11 * math.sin(u * tau * 5.0)
-        p.head_pitch = -0.25
+        idx = int((u * 2.0) % 2)
+        p.frame_idx = idx
+        p.next_frame_idx = idx
+        p.frame_blend = 0.0
+        p.squash_y = 1.03 + 0.01 * math.sin(u * tau * 4.0)
+        p.squash_x = 0.97
+        p.hair_sway = 0.08 * math.sin(u * tau * 5.0)
+        p.head_pitch = -0.20
 
     elif action == "sit":
         p.sprite_state = "sit"
@@ -311,6 +319,8 @@ def pose(action: str, elapsed: float) -> PoseParams:
         idx = int(u * 10.0) % len(seq)
         p.sprite_state = seq[idx]
         p.frame_idx = 3 if p.sprite_state == "idle" else (idx % 2)
+        p.next_frame_idx = p.frame_idx
+        p.frame_blend = 0.0
         frenzy = u * tau * 7.0
         p.bob_y = 0.068 * abs(math.sin(frenzy))
         p.shift_x = 0.042 * math.sin(frenzy * 0.8)

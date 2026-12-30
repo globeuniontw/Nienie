@@ -26,10 +26,10 @@ LAYOUT = {
 }
 SPECIAL = {"wave": 3, "happy": 4, "plushie": 24}
 
-# Row 2 walk poses (5, 6, 7) face left in both sheet 1s; mirror to face right.
-MIRROR_CELLS = {
-    "pajama": {5, 6, 7},
-    "jk": {5, 6, 7},
+# All walk poses are stored facing right in the design sheets.
+MIRROR_CELLS: dict[str, set[int]] = {
+    "pajama": set(),
+    "jk": set(),
 }
 
 # Target drawn heights compensate for seated/sleeping aspect ratios without warping.
